@@ -2072,10 +2072,11 @@ async function fdProjects(env) {
 }
 async function fdOrgs(env, where = '', ...a) {
   const month = fdMonth(), today = new Date().toISOString().slice(0, 10);
+  await fdVipSweep(env);
   return (await fdAll(env, `SELECT o.*, COALESCE((SELECT SUM(amount) FROM founder_payments p WHERE p.org=o.id),0) paid, (SELECT ref FROM founder_payments p WHERE p.org=o.id ORDER BY at DESC LIMIT 1) last_ref FROM founder_orgs o ${where} ORDER BY o.created DESC`, ...a)).map((o) => {
     const paid = Math.round(o.paid * 100) / 100, due = Math.max(0, Math.round((o.total - paid) * 100) / 100);
     return { id: o.id, project: o.project, externalId: o.external_id, name: o.name, contact: o.contact, plan: o.plan, status: o.status, purchasedAt: o.purchased || '', dueDate: o.due_date || '', method: o.method, currency: o.currency, total: o.total, paid, due,
-      overdue: due > 0 && !!o.due_date && o.due_date < today, ref: o.last_ref || '', students: o.students, studentLimit: o.student_limit, aiUsed: o.ai_month === month ? o.ai_used : 0, aiLimit: o.ai_limit, features: parse(o.features, {}), createdAt: o.created };
+      overdue: due > 0 && !!o.due_date && o.due_date < today, ref: o.last_ref || '', students: o.students, studentLimit: o.student_limit, aiUsed: o.ai_month === month ? o.ai_used : 0, aiLimit: o.ai_limit, features: parse(o.features, {}), createdAt: o.created, vip: fdVip(o), vipUntil: o.vip_until || '', syncedAt: o.synced_at || 0 };
   });
 }
 async function fdPlatform(env) {
@@ -2091,8 +2092,8 @@ async function fdLogs(env, limit) {
   return (await fdAll(env, 'SELECT seq,at,action,target,detail,project,ip FROM founder_audit ORDER BY seq DESC LIMIT ?', limit)).map((r) => ({ at: r.at, actor: r.ip ? 'founder (' + r.ip + ')' : 'founder', action: r.action, target: r.target, detail: r.detail, project: r.project || '' }));
 }
 async function fdOverview(env) {
-  const t0 = Date.now(), projects = await fdProjects(env), latency = Date.now() - t0, orgs = await fdOrgs(env), plat = await fdPlatform(env);
-  const revenue = fdSum(orgs, 'paid'); for (const x of plat.payments) fdAdd(revenue, x.currency, x.amount);
+  const t0 = Date.now(), projects = await fdProjects(env), latency = Date.now() - t0, all = await fdOrgs(env), orgs = fdKept(all), plat = await fdPlatform(env);
+  const revenue = fdSum(all, 'paid'); for (const x of plat.payments) fdAdd(revenue, x.currency, x.amount);
   return { projects: { active: projects.filter((p) => p.status === 'live').length, total: projects.length }, orgs: orgs.length, users: plat.users, students: orgs.reduce((a, o) => a + o.students, 0), revenue, dues: fdSum(orgs, 'due'), currency: 'BDT',
     // "ai" reports configuration only: no paid test call is made
     health: { system: plat.ok ? 'ok' : 'degraded', ai: env.ANTHROPIC_API_KEY ? 'ok' : 'warn', db: 'ok', kv: env.QV_KV ? 'ok' : 'warn', latency, checkedAt: Date.now() },
@@ -2100,7 +2101,7 @@ async function fdOverview(env) {
 }
 const fdEntry = (o, names) => ({ id: o.id, at: o.purchasedAt || o.createdAt, project: names[o.project] || o.project, customer: o.name, plan: o.plan, method: o.method, amount: o.total, paid: o.paid, due: o.due, currency: o.currency, status: o.due <= 0 ? 'paid' : o.overdue ? 'overdue' : o.paid > 0 ? 'partial' : 'due', ref: o.ref });
 async function fdLedger(env) {
-  const names = Object.fromEntries((await fdProjects(env)).map((p) => [p.id, p.name])), orgs = await fdOrgs(env), plat = await fdPlatform(env);
+  const names = Object.fromEntries((await fdProjects(env)).map((p) => [p.id, p.name])), orgs = (await fdOrgs(env)).filter((o) => o.status !== 'kicked' || o.paid > 0).map((o) => (o.status === 'kicked' ? { ...o, due: 0, overdue: false } : o)), plat = await fdPlatform(env);
   const entries = [...orgs.map((o) => fdEntry(o, names)), ...plat.payments.map((x) => ({ id: 'qv-' + x.id, at: x.at, project: 'QVMPXT', customer: x.email, plan: x.plan, method: x.provider, amount: x.amount, paid: x.amount, due: 0, currency: x.currency, status: 'paid', ref: x.txid }))]
     .sort((a, b) => new Date(b.at) - new Date(a.at));
   const received = [...(await fdAll(env, 'SELECT amount,currency,at FROM founder_payments')), ...plat.payments], thisMonth = fdMonth(), cur = entries.length ? entries[0].currency : 'BDT';
@@ -2109,7 +2110,7 @@ async function fdLedger(env) {
   return { entries, totals: { revenue: fdSum(entries, 'paid'), dues: fdSum(entries, 'due'), month: received.filter((x) => fdMonth(x.at) === thisMonth).reduce((m, x) => fdAdd(m, x.currency, x.amount), {}), overdue: orgs.filter((o) => o.overdue).length }, monthly };
 }
 async function fdAi(env) {
-  const orgs = await fdOrgs(env), plat = await fdPlatform(env), rows = await fdAll(env, 'SELECT id,name,ai_limit,ai_enabled FROM founder_projects ORDER BY builtin DESC, created');
+  const orgs = fdKept(await fdOrgs(env)), plat = await fdPlatform(env), rows = await fdAll(env, 'SELECT id,name,ai_limit,ai_enabled FROM founder_projects ORDER BY builtin DESC, created');
   const projects = rows.map((p) => { const mine = orgs.filter((o) => o.project === p.id); return { id: p.id, name: p.name, used: mine.reduce((a, o) => a + o.aiUsed, 0), limit: p.ai_limit || mine.reduce((a, o) => a + o.aiLimit, 0), aiEnabled: p.ai_enabled !== 0 }; });
   return { projects, totals: { used: projects.reduce((a, p) => a + p.used, 0), limit: projects.reduce((a, p) => a + p.limit, 0), cost: plat.monthCost, currency: 'USD' } };
 }
@@ -2138,6 +2139,7 @@ async function fdProjectApi(req, env, ctx, url) {
   const pr = await fdOne(env, 'SELECT * FROM founder_projects WHERE id=?', id); if (!pr) return fail(404, 'Project not found');
   const p = url.pathname;
   if (p === '/api/projects/state' && req.method === 'GET') {
+    await fdRun(env, 'UPDATE founder_projects SET cmd_at=? WHERE id=?', Date.now(), id);
     return json({ project: { id: pr.id, name: pr.name, status: pr.status, maintenance: !!pr.maintenance, aiEnabled: pr.ai_enabled !== 0, aiLimit: pr.ai_limit }, institutions: (await fdOrgs(env, 'WHERE o.project=?', id)).map((o) => ({ id: o.id, externalId: o.externalId, name: o.name, status: o.status, plan: o.plan, studentLimit: o.studentLimit, aiLimit: o.aiLimit, features: o.features })) });
   }
   if (p === '/api/projects/usage' && req.method === 'POST') {
@@ -2154,7 +2156,7 @@ async function fdProjectApi(req, env, ctx, url) {
       const ext = fdStr(x && x.external_id, 80); if (!ext || seen.has(ext)) continue; seen.add(ext);
       const o = known.get(ext); if (!o && tomb.has(ext)) continue; const students = has(x.students) ? fdInt(x.students, 'students') : o ? o.students : 0;
       const used = has(x.ai_used) ? fdInt(x.ai_used, 'ai_used') : o ? o.ai_used : 0, month = has(x.ai_used) ? fdMonth() : o ? o.ai_month : '';
-      if (o) { writes.push(db.prepare('UPDATE founder_orgs SET students=?, ai_used=?, ai_month=?, updated=? WHERE id=?').bind(students, used, month, Date.now(), o.id)); updated++; }
+      if (o) { const diff = fdUsageDiff(o, students, used, month); if (diff) writes.push(fdActStmt(env, o.id, id, 'sync', diff)); writes.push(db.prepare('UPDATE founder_orgs SET students=?, ai_used=?, ai_month=?, synced_at=?, updated=? WHERE id=?').bind(students, used, month, Date.now(), Date.now(), o.id)); updated++; }
       else if (fdStr(x.name)) { writes.push(db.prepare('INSERT INTO founder_orgs(id,project,external_id,name,students,ai_used,ai_month,created,updated) VALUES(?,?,?,?,?,?,?,?,?)').bind(rid(), id, ext, fdStr(x.name, 140), students, used, month, Date.now(), Date.now())); created++; }
     }
     if (writes.length) await db.batch(writes);
@@ -2267,7 +2269,10 @@ async function founderApi(req, env, ctx, url) {
     await fdRun(env, 'UPDATE founder_projects SET ai_limit=? WHERE id=?', limit, pr.id); await fdAudit(env, req, 'ai.quota', pr.name, `${pr.ai_limit} → ${limit}`, pr.id); return json({ ok: true });
   }
 
-  if (key === 'GET /classphera/institutions') return json({ institutions: await fdOrgs(env, "WHERE o.project='classphera'"), plans: ['Campus', 'Sovereign', 'Institution Pro'] });
+  if (key === 'GET /classphera/institutions') {
+    const all = await fdOrgs(env, "WHERE o.project='classphera'");
+    return json({ institutions: fdKept(all), removed: all.filter((o) => o.status === 'kicked'), plans: ['Campus', 'Sovereign', 'Institution Pro'] });
+  }
   if (key === 'POST /classphera/institutions') {
     const f = fdOrgFields(b), cols = Object.keys(f), id = rid(), now = Date.now(), paid = fdNum(b.paid, 'Amount paid');
     if (paid > f.total) return fail(400, 'Amount paid cannot be larger than the total price');
@@ -2281,7 +2286,7 @@ async function founderApi(req, env, ctx, url) {
   if (m === 'POST' && (mm = path.match(/^\/classphera\/institutions\/([\w-]{1,60})\/action$/))) {
     const o = await fdOrgRow(env, mm[1]), now = Date.now();
     if (b.action === 'delete') {
-      const pay = await fdOne(env, 'SELECT COALESCE(SUM(amount),0) s, COUNT(*) n FROM founder_payments WHERE org=?', o.id), db = fdDb(env), st = [db.prepare('DELETE FROM founder_payments WHERE org=?').bind(o.id), db.prepare('DELETE FROM founder_orgs WHERE id=?').bind(o.id)];
+      const pay = await fdOne(env, 'SELECT COALESCE(SUM(amount),0) s, COUNT(*) n FROM founder_payments WHERE org=?', o.id), db = fdDb(env), st = [db.prepare('DELETE FROM founder_activity WHERE org=?').bind(o.id), db.prepare('DELETE FROM founder_payments WHERE org=?').bind(o.id), db.prepare('DELETE FROM founder_orgs WHERE id=?').bind(o.id)];
       // remember the ClasSphera external ID so the automatic usage sync does not silently bring it back; adding the institution again from the Control Room clears this
       if (o.external_id) st.push(db.prepare('INSERT OR REPLACE INTO founder_org_tomb(project,external_id,name,at) VALUES(?,?,?,?)').bind(o.project, o.external_id, o.name, now));
       await db.batch(st);
@@ -2304,6 +2309,7 @@ async function founderApi(req, env, ctx, url) {
       if (f.external_id && await fdOne(env, 'SELECT 1 x FROM founder_orgs WHERE project=? AND external_id=? AND id!=?', o.project, f.external_id, o.id)) return fail(409, 'That external ID is already used');
       await fdRun(env, `UPDATE founder_orgs SET ${cols.map((c) => c + '=?').join(',')},updated=? WHERE id=?`, ...Object.values(f), now, o.id);
       if (f.external_id) await fdRun(env, 'DELETE FROM founder_org_tomb WHERE project=? AND external_id=?', o.project, f.external_id);
+      if (f.plan !== o.plan) await fdRun(env, 'UPDATE founder_orgs SET vip_prev=NULL WHERE id=?', o.id);
       await fdAudit(env, req, 'institution.edit', f.name, cols.filter((c) => String(o[c] ?? '') !== String(f[c])).map((c) => `${c}: ${o[c]} → ${f[c]}`).join('; '), o.project);
     } else return fail(400, 'Unknown action');
     return json({ institution: await fdOrgView(env, o.id) });
@@ -2346,6 +2352,7 @@ async function founderApi(req, env, ctx, url) {
 // LIVE COMMAND EMPIRE (additive). Telemetry, deep institution control, threat radar, High-Command messages, bridge API.
 // Project servers use the same FOUNDER_SYNC_KEY_<PROJECT> bearer key as before. Nothing public is touched.
 //   POST /api/projects/telemetry  push live numbers + new sign-ups      GET  /api/projects/commands  pull orders (ban, VIP, locks, IP blocks, messages)
+//   POST /api/projects/activity   push what institutions are doing {events:[{external_id,text,at}]} (max 25)
 //   POST /api/projects/security   push attack events                    GET  /api/projects/state     (unchanged)
 // =====================================================================================================================
 const FD_SCHEMA2 = [
@@ -2357,8 +2364,23 @@ const FD_SCHEMA2 = [
   `CREATE TABLE IF NOT EXISTS founder_blocks(ip TEXT,project TEXT,reason TEXT DEFAULT '',at INTEGER,PRIMARY KEY(ip,project))`,
   `CREATE TABLE IF NOT EXISTS founder_msgs(id TEXT PRIMARY KEY,project TEXT,target TEXT,kind TEXT,title TEXT,body TEXT,at INTEGER,emailed INTEGER DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS ix_fd_msg ON founder_msgs(project,at)`,
+  `CREATE TABLE IF NOT EXISTS founder_activity(id TEXT PRIMARY KEY,org TEXT,project TEXT,src TEXT,text TEXT,at INTEGER)`,
+  `CREATE INDEX IF NOT EXISTS ix_fd_act ON founder_activity(org,at)`,
 ];
-const FD_ALTERS2 = [['founder_orgs', 'vip_until', "TEXT DEFAULT ''"], ['founder_orgs', 'locked', "TEXT DEFAULT '[]'"], ['founder_orgs', 'lock_reason', "TEXT DEFAULT ''"], ['founder_orgs', 'email', "TEXT DEFAULT ''"], ['founder_projects', 'lockdown', 'INTEGER DEFAULT 0']];
+const FD_ALTERS2 = [['founder_orgs', 'vip_until', "TEXT DEFAULT ''"], ['founder_orgs', 'locked', "TEXT DEFAULT '[]'"], ['founder_orgs', 'lock_reason', "TEXT DEFAULT ''"], ['founder_orgs', 'email', "TEXT DEFAULT ''"], ['founder_projects', 'lockdown', 'INTEGER DEFAULT 0'], ['founder_orgs', 'vip_prev', 'TEXT'], ['founder_orgs', 'vip_since', "TEXT DEFAULT ''"], ['founder_orgs', 'synced_at', 'INTEGER DEFAULT 0'], ['founder_projects', 'cmd_at', 'INTEGER DEFAULT 0'], ['founder_orgs', 'kicked_at', 'INTEGER DEFAULT 0']];
+// kicked institutions stay in the table (payment history, orders to the project server) but leave every active list and count
+const fdKept = (list) => list.filter((o) => o.status !== 'kicked');
+// an expired VIP grant puts the earlier plan back
+const fdVipSweep = (env) => fdRun(env, "UPDATE founder_orgs SET plan=vip_prev,vip_prev=NULL,vip_until='',vip_since='' WHERE vip_prev IS NOT NULL AND vip_until!='' AND vip_until!='lifetime' AND vip_until<?", new Date().toISOString().slice(0, 10));
+const fdActStmt = (env, org, project, src, text, at = Date.now()) => fdDb(env).prepare('INSERT INTO founder_activity(id,org,project,src,text,at) VALUES(?,?,?,?,?,?)').bind(rid(), org, project, src, fdStr(text, 240), at);
+const fdAct = (env, o, text) => fdActStmt(env, o.id, o.project, 'founder', text).run();
+// what the project server reports changed since the last sync
+function fdUsageDiff(o, students, used, month) {
+  const out = [], before = o.ai_month === month ? o.ai_used : 0;
+  if (students !== o.students) out.push(`Students ${o.students} → ${students}`);
+  if (month === fdMonth() && used !== before) out.push(`AI used this month ${before} → ${used}`);
+  return out.join(' · ');
+}
 const FD_MSG_KINDS = { notice: 'Official Notice', payment: 'Payment Reminder', appreciation: 'Special Appreciation', warning: 'Red Warning' };
 const fdIpOk = (v) => /^[0-9a-fA-F:.]{3,45}$/.test(String(v || ''));
 const fdVip = (o) => o.vip_until === 'lifetime' || (!!o.vip_until && o.vip_until >= new Date().toISOString().slice(0, 10));
@@ -2375,21 +2397,25 @@ async function fdBridge(req, env, ctx, url, pr, p) {
       revenue: (Array.isArray(b.revenue_by_method) ? b.revenue_by_method : []).slice(0, 20).map((r) => ({ method: fdStr(r.method, 30), currency: fdStr(r.currency, 5) || 'BDT', amount: fdNum(r.amount, 'amount') })),
     };
     const known = new Map((await fdAll(env, 'SELECT * FROM founder_orgs WHERE project=?', pr.id)).map((o) => [o.external_id, o])), writes = [], seen = new Set(); let created = 0;
-    const tomb = new Set((await fdAll(env, 'SELECT external_id FROM founder_org_tomb WHERE project=?', pr.id)).map((t) => t.external_id));
+    const tomb = new Map((await fdAll(env, 'SELECT external_id,at FROM founder_org_tomb WHERE project=?', pr.id)).map((t) => [t.external_id, t.at])), fresh = [];
     for (const x of list) {
       const ext = fdStr(x && x.external_id, 80); if (!ext || seen.has(ext)) continue; seen.add(ext);
-      if (!known.has(ext) && tomb.has(ext)) continue;
-      const o = known.get(ext), st = has(x.students) ? fdInt(x.students, 'students') : o ? o.students : 0, used = has(x.ai_used) ? fdInt(x.ai_used, 'ai_used') : o ? o.ai_used : 0;
-      if (o) writes.push(db.prepare('UPDATE founder_orgs SET students=?,ai_used=?,ai_month=?,email=COALESCE(NULLIF(?,\'\'),email),updated=? WHERE id=?').bind(st, used, fdMonth(), fdStr(x.email, 160), now, o.id));
-      else if (fdStr(x.name)) { created++; writes.push(db.prepare('INSERT INTO founder_orgs(id,project,external_id,name,plan,purchased,email,students,ai_used,ai_month,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(rid(), pr.id, ext, fdStr(x.name, 140), fdStr(x.plan, 60), fdDate(x.since, 'since') || new Date().toISOString().slice(0, 10), fdStr(x.email, 160), st, used, fdMonth(), now, now)); }
+      let o = known.get(ext); const born = Date.parse((x && x.created) || '') || 0;
+      // an account created after the removal is a new registration that reused the name: it gets its own record
+      if (o && o.status === 'kicked' && o.kicked_at > 0 && born > o.kicked_at) { writes.push(db.prepare('UPDATE founder_orgs SET external_id=? WHERE id=?').bind(fdStr(ext, 60) + '#' + o.id, o.id)); o = undefined; }
+      if (!o && tomb.has(ext)) { if (born <= tomb.get(ext)) continue; writes.push(db.prepare('DELETE FROM founder_org_tomb WHERE project=? AND external_id=?').bind(pr.id, ext)); }
+      const st = has(x.students) ? fdInt(x.students, 'students') : o ? o.students : 0, used = has(x.ai_used) ? fdInt(x.ai_used, 'ai_used') : o ? o.ai_used : 0;
+      if (o) { const month = has(x.ai_used) ? fdMonth() : o.ai_month, diff = fdUsageDiff(o, st, used, month); if (diff) writes.push(fdActStmt(env, o.id, pr.id, 'sync', diff, now)); writes.push(db.prepare('UPDATE founder_orgs SET students=?,ai_used=?,ai_month=?,email=COALESCE(NULLIF(?,\'\'),email),synced_at=?,updated=? WHERE id=?').bind(st, used, month, fdStr(x.email, 160), now, now, o.id)); }
+      else if (fdStr(x.name)) { created++; fresh.push(x); writes.push(db.prepare('INSERT INTO founder_orgs(id,project,external_id,name,plan,purchased,email,students,ai_used,ai_month,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(rid(), pr.id, ext, fdStr(x.name, 140), fdStr(x.plan, 60), fdDate(x.since, 'since') || new Date().toISOString().slice(0, 10), fdStr(x.email, 160), st, used, fdMonth(), now, now)); }
     }
     writes.push(db.prepare('UPDATE founder_projects SET active_users=?,last_sync=? WHERE id=?').bind(snap.activeUsers, now, pr.id));
     writes.push(db.prepare('INSERT INTO founder_pulse(project,snap,at) VALUES(?,?,?) ON CONFLICT(project) DO UPDATE SET snap=excluded.snap,at=excluded.at').bind(pr.id, JSON.stringify(snap), now));
     const last = await fdOne(env, 'SELECT at FROM founder_pulse_hist WHERE project=? ORDER BY id DESC LIMIT 1', pr.id);
     if (!last || now - last.at > 55000) writes.push(db.prepare('INSERT INTO founder_pulse_hist(project,at,users,orgs) VALUES(?,?,?,?)').bind(pr.id, now, snap.activeUsers, list.length || known.size));
     writes.push(db.prepare('DELETE FROM founder_pulse_hist WHERE at<?').bind(now - 3 * 86400000));
+    writes.push(db.prepare('DELETE FROM founder_activity WHERE at<?').bind(now - 90 * 86400000));
     await db.batch(writes);
-    if (created) background(ctx, tg(env, `🆕 ${pr.name}: ${created} new sign-up${created > 1 ? 's' : ''}\n${list.filter((x) => !known.has(fdStr(x.external_id, 80))).slice(0, 5).map((x) => '• ' + fdStr(x.name, 60) + (x.plan ? ' (' + fdStr(x.plan, 30) + ')' : '')).join('\n')}`));
+    if (created) background(ctx, tg(env, `🆕 ${pr.name}: ${created} new sign-up${created > 1 ? 's' : ''}\n${fresh.slice(0, 5).map((x) => '• ' + fdStr(x.name, 60) + (x.plan ? ' (' + fdStr(x.plan, 30) + ')' : '')).join('\n')}`));
     return json({ received: true, created });
   }
   if (p === '/api/projects/security' && req.method === 'POST') {
@@ -2400,11 +2426,25 @@ async function fdBridge(req, env, ctx, url, pr, p) {
     if (hot) background(ctx, tg(env, `🚨 THREAT on ${pr.name}\n${ev.slice(0, 3).map((e) => `${e.kind} · ${e.ip} · ${fdStr(e.country, 30) || '?'}\n${fdStr(e.detail, 100)}`).join('\n—\n')}`));
     return json({ received: ev.length });
   }
+  if (p === '/api/projects/activity' && req.method === 'POST') {
+    const text = await req.text(); if (text.length > 100000) return fail(413, 'Payload too large');
+    const b = parse(text, null); if (!b || !Array.isArray(b.events)) return fail(400, 'Send {events:[{external_id,text,at}]}');
+    const ids = new Map((await fdAll(env, 'SELECT id,external_id FROM founder_orgs WHERE project=?', pr.id)).map((o) => [o.external_id, o.id]));
+    const writes = b.events.slice(0, 25).map((e) => { const ext = fdStr(e && e.external_id, 80), org = ext && ids.get(ext), msg = fdStr(e && e.text, 240), at = Number(e && e.at); return org && msg ? fdActStmt(env, org, pr.id, 'project', msg, at > 1e12 && at <= now + 60000 ? at : now) : null; }).filter(Boolean);
+    if (writes.length) await db.batch(writes);
+    return json({ received: writes.length });
+  }
   if (p === '/api/projects/commands' && req.method === 'GET') {
-    const orgs = await fdAll(env, 'SELECT external_id,name,status,plan,vip_until,locked,lock_reason,student_limit,ai_limit,features FROM founder_orgs WHERE project=? AND external_id!=\'\'', pr.id);
+    await fdVipSweep(env);
+    await fdRun(env, 'UPDATE founder_projects SET cmd_at=? WHERE id=?', now, pr.id);
+    await fdRun(env, "UPDATE founder_orgs SET kicked_at=? WHERE project=? AND status='kicked' AND kicked_at=0", now, pr.id);   // kicked before this field existed
+    // permanently deleted institutions are still reported, so the project server can remove them too
+    const gone = await fdAll(env, 'SELECT external_id,name,at FROM founder_org_tomb WHERE project=?', pr.id);
+    const orgs = await fdAll(env, 'SELECT external_id,name,status,kicked_at,plan,vip_until,locked,lock_reason,student_limit,ai_limit,features FROM founder_orgs WHERE project=? AND external_id!=\'\'', pr.id);
     const blocks = await fdAll(env, "SELECT ip FROM founder_blocks WHERE project IN (?, '*')", pr.id), msgs = await fdAll(env, 'SELECT id,target,kind,title,body,at FROM founder_msgs WHERE project=? AND at>? ORDER BY at DESC LIMIT 60', pr.id, now - 30 * 86400000);
     return json({ project: { id: pr.id, name: pr.name, lockdown: !!pr.lockdown, maintenance: !!pr.maintenance, aiEnabled: pr.ai_enabled !== 0 }, blockedIps: blocks.map((x) => x.ip),
-      institutions: orgs.map((o) => ({ externalId: o.external_id, name: o.name, status: o.status, plan: o.plan, vip: fdVip(o), vipUntil: o.vip_until, lockedFeatures: parse(o.locked, []), lockReason: o.lock_reason, studentLimit: o.student_limit, aiLimit: o.ai_limit, features: parse(o.features, {}) })),
+      removed: [...orgs.filter((o) => o.status === 'kicked').map((o) => o.external_id), ...gone.map((g) => g.external_id)],
+      institutions: orgs.map((o) => ({ externalId: o.external_id, name: o.name, status: o.status, kickedAt: o.kicked_at || 0, plan: o.plan, vip: fdVip(o), vipUntil: o.vip_until, lockedFeatures: parse(o.locked, []), lockReason: o.lock_reason, studentLimit: o.student_limit, aiLimit: o.ai_limit, features: parse(o.features, {}) })).concat(gone.map((g) => ({ externalId: g.external_id, name: g.name, status: 'kicked', kickedAt: g.at, plan: '', vip: false, vipUntil: '', lockedFeatures: [], lockReason: '', studentLimit: 0, aiLimit: 0, features: {} }))),
       messages: msgs.map((x) => ({ id: x.id, target: x.target, type: x.kind, label: FD_MSG_KINDS[x.kind] || 'Official Notice', title: x.title, body: x.body, at: x.at, seal: 'QVMPXT Core High-Command' })), at: now });
   }
   return null;
@@ -2412,7 +2452,7 @@ async function fdBridge(req, env, ctx, url, pr, p) {
 
 // ---- founder side ----
 async function fdLive(env) {
-  const projects = await fdProjects(env), orgs = await fdOrgs(env), now = Date.now(), out = [];
+  const projects = await fdProjects(env), orgs = fdKept(await fdOrgs(env)), now = Date.now(), out = [];
   const snaps = Object.fromEntries((await fdAll(env, 'SELECT * FROM founder_pulse')).map((r) => [r.project, { ...parse(r.snap, {}), at: r.at }]));
   const pays = await fdAll(env, 'SELECT project,method,currency,SUM(amount) amount FROM founder_payments GROUP BY project,method,currency');
   for (const p of projects) {
@@ -2428,7 +2468,13 @@ async function fdLive(env) {
   return { projects: out, totals: { activeUsers: out.reduce((a, p) => a + n0(p.activeUsers), 0), students: out.reduce((a, p) => a + n0(p.students), 0), orgs: out.reduce((a, p) => a + p.orgs, 0), threats24h: sec.n }, at: now };
 }
 const n0 = (v) => Number(v) || 0;
-const fdOrgFull = async (env, id) => { const o = await fdOrgView(env, id), r = await fdOrgRow(env, id); return { ...o, vip: fdVip(r), vipUntil: r.vip_until, lockedFeatures: parse(r.locked, []), lockReason: r.lock_reason, email: r.email }; };
+const fdOrgFull = async (env, id) => { const o = await fdOrgView(env, id), r = await fdOrgRow(env, id); return { ...o, vip: fdVip(r), vipUntil: r.vip_until, lockedFeatures: parse(r.locked, []), lockReason: r.lock_reason, email: r.email, vipSince: r.vip_since || '', vipPrev: r.vip_prev ?? null }; };
+async function fdCommandView(env, id) {
+  const institution = await fdOrgFull(env, id), pr = await fdOne(env, 'SELECT cmd_at FROM founder_projects WHERE id=?', institution.project);
+  return { institution, commandsReadAt: (pr && pr.cmd_at) || 0,
+    payments: await fdAll(env, 'SELECT id,amount,currency,method,ref,at,voids FROM founder_payments WHERE org=? ORDER BY at DESC LIMIT 50', id),
+    activity: await fdAll(env, 'SELECT src,text,at FROM founder_activity WHERE org=? ORDER BY at DESC LIMIT 30', id) };
+}
 
 async function fdCommand(env, req, ctx, url, key, m, path, b) {
   let mm; const now = Date.now();
@@ -2449,21 +2495,24 @@ async function fdCommand(env, req, ctx, url, key, m, path, b) {
     const pr = await fdOne(env, 'SELECT * FROM founder_projects WHERE id=?', mm[1]); if (!pr) return fail(404, 'Project not found');
     await fdRun(env, 'UPDATE founder_projects SET lockdown=? WHERE id=?', b.on ? 1 : 0, pr.id); await fdAudit(env, req, 'project.lockdown', pr.name, b.on ? 'ON' : 'OFF', pr.id); return json({ ok: true, lockdown: !!b.on });
   }
-  if (m === 'GET' && (mm = path.match(/^\/orgs\/([\w-]{1,60})$/))) return json({ institution: await fdOrgFull(env, mm[1]), payments: await fdAll(env, 'SELECT id,amount,currency,method,ref,at,voids FROM founder_payments WHERE org=? ORDER BY at DESC LIMIT 50', mm[1]) });
+  if (m === 'GET' && (mm = path.match(/^\/orgs\/([\w-]{1,60})$/))) return json(await fdCommandView(env, mm[1]));
   if (m === 'POST' && (mm = path.match(/^\/orgs\/([\w-]{1,60})\/command$/))) {
+    await fdVipSweep(env);
     const o = await fdOrgRow(env, mm[1]), a = b.action, up = (sql, ...v) => fdRun(env, sql + ',updated=? WHERE id=?', ...v, now, o.id);
-    if (a === 'ban' || a === 'kick') { await up('UPDATE founder_orgs SET status=?', a === 'kick' ? 'kicked' : 'banned'); await fdAudit(env, req, 'institution.' + a, o.name, fdStr(b.reason, 200), o.project); }
-    else if (a === 'unban') { await up('UPDATE founder_orgs SET status=?', 'active'); await fdAudit(env, req, 'institution.unban', o.name, '', o.project); }
+    if (a === 'ban' || a === 'kick') { await up('UPDATE founder_orgs SET status=?,kicked_at=?', a === 'kick' ? 'kicked' : 'banned', a === 'kick' ? now : 0); await fdAudit(env, req, 'institution.' + a, o.name, fdStr(b.reason, 200), o.project); await fdAct(env, o, a === 'kick' ? 'Kicked (removed from the project)' : 'Account banned'); }
+    else if (a === 'unban') { if (o.external_id.includes('#')) return fail(409, 'A new account has registered with this name, so the old one cannot be restored'); await up('UPDATE founder_orgs SET status=?,kicked_at=0', 'active'); await fdAudit(env, req, 'institution.unban', o.name, '', o.project); await fdAct(env, o, 'Access restored'); }
     else if (a === 'vip') {
-      const days = b.lifetime ? 'lifetime' : new Date(now + fdInt(b.days || 30, 'Days') * 86400000).toISOString().slice(0, 10), plan = fdStr(b.plan, 60) || o.plan;
-      await up('UPDATE founder_orgs SET vip_until=?,plan=?,status=\'active\'', days, plan); await fdAudit(env, req, 'institution.vip', o.name, `${plan} until ${days}`, o.project);
-    } else if (a === 'vip_off') { await up("UPDATE founder_orgs SET vip_until=''"); await fdAudit(env, req, 'institution.vip_off', o.name, '', o.project); }
+      if (o.status === 'kicked') return fail(409, 'Restore this institution before granting VIP');
+      const days = b.lifetime ? 'lifetime' : new Date(now + fdInt(b.days || 30, 'Days') * 86400000).toISOString().slice(0, 10), plan = fdStr(b.plan, 60);
+      if (!plan || /^free$/i.test(plan)) return fail(400, 'Choose a paid plan for VIP');
+      await up('UPDATE founder_orgs SET vip_until=?,vip_prev=COALESCE(vip_prev,plan),vip_since=?,plan=?,status=\'active\'', days, new Date(now).toISOString().slice(0, 10), plan); await fdAudit(env, req, 'institution.vip', o.name, `${plan} until ${days}`, o.project); await fdAct(env, o, `VIP granted: ${plan} until ${days} (plan before: ${o.plan || 'none'})`);
+    } else if (a === 'vip_off') { await up("UPDATE founder_orgs SET plan=COALESCE(vip_prev,plan),vip_prev=NULL,vip_since='',vip_until=''"); await fdAudit(env, req, 'institution.vip_off', o.name, '', o.project); await fdAct(env, o, 'VIP removed'); }
     else if (a === 'lock') {
       const feats = (Array.isArray(b.features) ? b.features : []).map((x) => fdStr(x, 40)).filter((x) => /^[a-z0-9_]{1,40}$/.test(x)).slice(0, 30);
-      await up('UPDATE founder_orgs SET locked=?,lock_reason=?', JSON.stringify(feats), fdStr(b.reason, 200)); await fdAudit(env, req, 'institution.lock', o.name, feats.length ? feats.join(', ') + ' · ' + fdStr(b.reason, 120) : 'all unlocked', o.project);
+      await up('UPDATE founder_orgs SET locked=?,lock_reason=?', JSON.stringify(feats), fdStr(b.reason, 200)); await fdAudit(env, req, 'institution.lock', o.name, feats.length ? feats.join(', ') + ' · ' + fdStr(b.reason, 120) : 'all unlocked', o.project); await fdAct(env, o, feats.length ? 'Locked: ' + feats.join(', ') : 'All features unlocked');
     } else if (a === 'plan') {
       const f = { plan: fdStr(b.plan, 60) || o.plan, student_limit: b.students == null ? o.student_limit : fdInt(b.students, 'Student limit'), ai_limit: b.ai == null ? o.ai_limit : fdInt(b.ai, 'AI quota') };
-      await up('UPDATE founder_orgs SET plan=?,student_limit=?,ai_limit=?', f.plan, f.student_limit, f.ai_limit); await fdAudit(env, req, 'institution.plan', o.name, `plan ${o.plan} → ${f.plan}; students ${o.student_limit} → ${f.student_limit}; AI ${o.ai_limit} → ${f.ai_limit}`, o.project);
+      await up('UPDATE founder_orgs SET plan=?,student_limit=?,ai_limit=?', f.plan, f.student_limit, f.ai_limit); if (f.plan !== o.plan) await fdRun(env, 'UPDATE founder_orgs SET vip_prev=NULL WHERE id=?', o.id); await fdAct(env, o, `Override: plan ${f.plan || 'none'}, student limit ${f.student_limit}, AI limit ${f.ai_limit}`); await fdAudit(env, req, 'institution.plan', o.name, `plan ${o.plan} → ${f.plan}; students ${o.student_limit} → ${f.student_limit}; AI ${o.ai_limit} → ${f.ai_limit}`, o.project);
     } else if (a === 'void' || a === 'refund') {
       const pay = await fdOne(env, 'SELECT * FROM founder_payments WHERE id=? AND org=?', fdStr(b.paymentId, 40), o.id); if (!pay || pay.amount <= 0) return fail(404, 'Payment not found');
       const amt = a === 'void' ? pay.amount : fdNum(b.amount, 'Refund amount'); if (!amt || amt > pay.amount) return fail(400, 'Refund must be between 0 and the payment amount');
@@ -2475,7 +2524,7 @@ async function fdCommand(env, req, ctx, url, key, m, path, b) {
       const amt = fdNum(b.amount, 'Amount'), tot = (await fdOne(env, 'SELECT COALESCE(SUM(amount),0) s FROM founder_payments WHERE org=? AND id!=?', o.id, pay.id)).s + amt; if (!amt || tot > o.total + 0.001) return fail(409, 'Amount would exceed the total price');
       await fdRun(env, 'UPDATE founder_payments SET amount=?,method=?,ref=? WHERE id=?', amt, fdStr(b.method, 40) || pay.method, fdStr(b.ref, 120) || pay.ref, pay.id); await fdAudit(env, req, 'payment.edit', o.name, `${pay.amount} → ${amt}`, o.project);
     } else return fail(400, 'Unknown command');
-    return json({ institution: await fdOrgFull(env, o.id), payments: await fdAll(env, 'SELECT id,amount,currency,method,ref,at,voids FROM founder_payments WHERE org=? ORDER BY at DESC LIMIT 50', o.id) });
+    return json(await fdCommandView(env, o.id));
   }
   if (key === 'GET /messages') return json({ messages: await fdAll(env, 'SELECT * FROM founder_msgs ORDER BY at DESC LIMIT 60'), kinds: FD_MSG_KINDS });
   if (key === 'POST /messages') {
@@ -2484,7 +2533,7 @@ async function fdCommand(env, req, ctx, url, key, m, path, b) {
     const id = rid(); let mails = 0;
     await fdRun(env, 'INSERT INTO founder_msgs(id,project,target,kind,title,body,at) VALUES(?,?,?,?,?,?,?)', id, project, target, kind, title, body, now);
     if (b.email) {
-      const rows = await fdAll(env, "SELECT email,name FROM founder_orgs WHERE project=? AND email!='' AND (?='*' OR external_id=? OR id=?) LIMIT 100", project, target, target, target);
+      const rows = await fdAll(env, "SELECT email,name FROM founder_orgs WHERE project=? AND email!='' AND status!='kicked' AND (?='*' OR external_id=? OR id=?) LIMIT 100", project, target, target, target);
       for (const r of rows) if (await sendMail(env, r.email, `[${FD_MSG_KINDS[kind]}] ${title}`, mailHtml('QVMPXT Core High-Command', FD_MSG_KINDS[kind], `Dear ${r.name}, ${body}`, '', ''))) mails++;
     }
     await fdAudit(env, req, 'message.send', FD_MSG_KINDS[kind] + ' → ' + target, title, project); return json({ ok: true, id, emailed: mails });
