@@ -1947,6 +1947,7 @@ const FD_SCHEMA = [
   `CREATE TABLE IF NOT EXISTS founder_payments(id TEXT PRIMARY KEY,org TEXT,project TEXT,amount REAL,currency TEXT,method TEXT,ref TEXT,at INTEGER,voids TEXT UNIQUE)`,
   `CREATE INDEX IF NOT EXISTS ix_fd_pay ON founder_payments(org,at)`,
   `CREATE TABLE IF NOT EXISTS founder_audit(seq INTEGER PRIMARY KEY AUTOINCREMENT,at INTEGER,action TEXT,target TEXT,detail TEXT,ip TEXT,prev TEXT UNIQUE,hash TEXT)`,
+  `CREATE TABLE IF NOT EXISTS founder_org_tomb(project TEXT,external_id TEXT,name TEXT,at INTEGER,PRIMARY KEY(project,external_id))`,
   `CREATE TRIGGER IF NOT EXISTS founder_audit_no_update BEFORE UPDATE ON founder_audit BEGIN SELECT RAISE(ABORT,'founder_audit is append-only'); END`,
   `CREATE TRIGGER IF NOT EXISTS founder_audit_no_delete BEFORE DELETE ON founder_audit BEGIN SELECT RAISE(ABORT,'founder_audit is append-only'); END`,
 ];
@@ -2147,10 +2148,11 @@ async function fdProjectApi(req, env, ctx, url) {
     await fdRun(env, 'UPDATE founder_projects SET active_users=?, tasks_today=?, tasks_7d=?, last_sync=? WHERE id=?', keep('active_users', 'active_users'), keep('tasks_today', 'tasks_today'), keep('tasks_7d', 'tasks_7d'), Date.now(), id);
     // one read plus one batch: stays inside the D1 per-request query limit of the Workers Free plan
     const known = new Map((await fdAll(env, 'SELECT * FROM founder_orgs WHERE project=?', id)).map((o) => [o.external_id, o])), db = fdDb(env), writes = [], seen = new Set();
+    const tomb = new Set((await fdAll(env, 'SELECT external_id FROM founder_org_tomb WHERE project=?', id)).map((t) => t.external_id));
     let updated = 0, created = 0;
     for (const x of list) {
       const ext = fdStr(x && x.external_id, 80); if (!ext || seen.has(ext)) continue; seen.add(ext);
-      const o = known.get(ext), students = has(x.students) ? fdInt(x.students, 'students') : o ? o.students : 0;
+      const o = known.get(ext); if (!o && tomb.has(ext)) continue; const students = has(x.students) ? fdInt(x.students, 'students') : o ? o.students : 0;
       const used = has(x.ai_used) ? fdInt(x.ai_used, 'ai_used') : o ? o.ai_used : 0, month = has(x.ai_used) ? fdMonth() : o ? o.ai_month : '';
       if (o) { writes.push(db.prepare('UPDATE founder_orgs SET students=?, ai_used=?, ai_month=?, updated=? WHERE id=?').bind(students, used, month, Date.now(), o.id)); updated++; }
       else if (fdStr(x.name)) { writes.push(db.prepare('INSERT INTO founder_orgs(id,project,external_id,name,students,ai_used,ai_month,created,updated) VALUES(?,?,?,?,?,?,?,?,?)').bind(rid(), id, ext, fdStr(x.name, 140), students, used, month, Date.now(), Date.now())); created++; }
@@ -2271,12 +2273,21 @@ async function founderApi(req, env, ctx, url) {
     if (paid > f.total) return fail(400, 'Amount paid cannot be larger than the total price');
     if (f.external_id && await fdOne(env, "SELECT 1 x FROM founder_orgs WHERE project='classphera' AND external_id=?", f.external_id)) return fail(409, 'That external ID is already used');
     await fdRun(env, `INSERT INTO founder_orgs(${cols.join(',')},id,project,created,updated) VALUES(${cols.map(() => '?').join(',')},?,'classphera',?,?)`, ...Object.values(f), id, now, now);
+    if (f.external_id) await fdRun(env, "DELETE FROM founder_org_tomb WHERE project='classphera' AND external_id=?", f.external_id);
     if (paid > 0) await fdRun(env, 'INSERT INTO founder_payments(id,org,project,amount,currency,method,ref,at) VALUES(?,?,?,?,?,?,?,?)', rid(), id, 'classphera', paid, f.currency, f.method, 'Initial payment', now);
     await fdAudit(env, req, 'institution.create', f.name, `plan ${f.plan || '-'}, total ${f.total} ${f.currency}, paid ${paid}`, 'classphera');
     return json({ institution: await fdOrgView(env, id) });
   }
   if (m === 'POST' && (mm = path.match(/^\/classphera\/institutions\/([\w-]{1,60})\/action$/))) {
     const o = await fdOrgRow(env, mm[1]), now = Date.now();
+    if (b.action === 'delete') {
+      const pay = await fdOne(env, 'SELECT COALESCE(SUM(amount),0) s, COUNT(*) n FROM founder_payments WHERE org=?', o.id), db = fdDb(env), st = [db.prepare('DELETE FROM founder_payments WHERE org=?').bind(o.id), db.prepare('DELETE FROM founder_orgs WHERE id=?').bind(o.id)];
+      // remember the ClasSphera external ID so the automatic usage sync does not silently bring it back; adding the institution again from the Control Room clears this
+      if (o.external_id) st.push(db.prepare('INSERT OR REPLACE INTO founder_org_tomb(project,external_id,name,at) VALUES(?,?,?,?)').bind(o.project, o.external_id, o.name, now));
+      await db.batch(st);
+      await fdAudit(env, req, 'institution.delete', o.name, `id ${o.id}; plan ${o.plan || '-'}; ${pay.n} payment record(s) deleted, total ${pay.s} ${o.currency}`, o.project);
+      return json({ ok: true, deleted: o.id });
+    }
     if (b.action === 'status') { const v = b.value === 'suspended' ? 'suspended' : b.value === 'active' ? 'active' : null; if (!v) return fail(400, 'Unknown status'); await fdRun(env, 'UPDATE founder_orgs SET status=?,updated=? WHERE id=?', v, now, o.id); await fdAudit(env, req, 'institution.status', o.name, `${o.status} → ${v}`, o.project); }
     else if (b.action === 'paid') await fdPay(env, req, o, b);
     else if (b.action === 'quota') {
@@ -2292,6 +2303,7 @@ async function founderApi(req, env, ctx, url) {
       if (f.total + 0.001 < paid.s) return fail(409, 'Total price cannot be lower than the amount already paid');
       if (f.external_id && await fdOne(env, 'SELECT 1 x FROM founder_orgs WHERE project=? AND external_id=? AND id!=?', o.project, f.external_id, o.id)) return fail(409, 'That external ID is already used');
       await fdRun(env, `UPDATE founder_orgs SET ${cols.map((c) => c + '=?').join(',')},updated=? WHERE id=?`, ...Object.values(f), now, o.id);
+      if (f.external_id) await fdRun(env, 'DELETE FROM founder_org_tomb WHERE project=? AND external_id=?', o.project, f.external_id);
       await fdAudit(env, req, 'institution.edit', f.name, cols.filter((c) => String(o[c] ?? '') !== String(f[c])).map((c) => `${c}: ${o[c]} → ${f[c]}`).join('; '), o.project);
     } else return fail(400, 'Unknown action');
     return json({ institution: await fdOrgView(env, o.id) });
@@ -2363,8 +2375,10 @@ async function fdBridge(req, env, ctx, url, pr, p) {
       revenue: (Array.isArray(b.revenue_by_method) ? b.revenue_by_method : []).slice(0, 20).map((r) => ({ method: fdStr(r.method, 30), currency: fdStr(r.currency, 5) || 'BDT', amount: fdNum(r.amount, 'amount') })),
     };
     const known = new Map((await fdAll(env, 'SELECT * FROM founder_orgs WHERE project=?', pr.id)).map((o) => [o.external_id, o])), writes = [], seen = new Set(); let created = 0;
+    const tomb = new Set((await fdAll(env, 'SELECT external_id FROM founder_org_tomb WHERE project=?', pr.id)).map((t) => t.external_id));
     for (const x of list) {
       const ext = fdStr(x && x.external_id, 80); if (!ext || seen.has(ext)) continue; seen.add(ext);
+      if (!known.has(ext) && tomb.has(ext)) continue;
       const o = known.get(ext), st = has(x.students) ? fdInt(x.students, 'students') : o ? o.students : 0, used = has(x.ai_used) ? fdInt(x.ai_used, 'ai_used') : o ? o.ai_used : 0;
       if (o) writes.push(db.prepare('UPDATE founder_orgs SET students=?,ai_used=?,ai_month=?,email=COALESCE(NULLIF(?,\'\'),email),updated=? WHERE id=?').bind(st, used, fdMonth(), fdStr(x.email, 160), now, o.id));
       else if (fdStr(x.name)) { created++; writes.push(db.prepare('INSERT INTO founder_orgs(id,project,external_id,name,plan,purchased,email,students,ai_used,ai_month,created,updated) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)').bind(rid(), pr.id, ext, fdStr(x.name, 140), fdStr(x.plan, 60), fdDate(x.since, 'since') || new Date().toISOString().slice(0, 10), fdStr(x.email, 160), st, used, fdMonth(), now, now)); }
