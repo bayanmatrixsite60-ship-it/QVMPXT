@@ -2171,7 +2171,7 @@ async function founderApi(req, env, ctx, url) {
   const origin = req.headers.get('origin');
   if (m !== 'GET' && origin && origin !== url.origin && origin !== rpOf(env, url).origin) return fail(403, 'Cross-site request blocked');
   const path = p.slice('/api/founder'.length);
-  if (!fdReady(env)) return fail(503, 'Founder Mode is not configured. Check these in Cloudflare: ' + (path === '/auth/start' ? 'FOUNDER_PASSWORD (10+), FOUNDER_PIN (6 digits), FOUNDER_PASSPHRASE (10+), FOUNDER_SECRET_KEY (32+), D1 binding' : 'Founder secrets'));
+  if (!fdReady(env)) return fail(503, 'Founder Mode is not configured. Check these in Cloudflare: ' + (path === '/auth/start' ? fdMissing(env).map((n) => ({ FOUNDER_PASSWORD: 'FOUNDER_PASSWORD (10+)', FOUNDER_PIN: 'FOUNDER_PIN (6 digits)', FOUNDER_PASSPHRASE: 'FOUNDER_PASSPHRASE (10+)', FOUNDER_SECRET_KEY: 'FOUNDER_SECRET_KEY (32+)' }[n] || n)).join(', ') : 'Founder secrets'));
   await fdInit(env);
   let b = {};
   if (m === 'POST' || m === 'PATCH') { const t = await req.text(); if (t.length > 40000) return fail(413, 'Payload too large'); b = t ? parse(t, null) : {}; if (!b || typeof b !== 'object') return fail(400, 'Invalid JSON body'); }
