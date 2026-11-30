@@ -2181,15 +2181,24 @@ async function founderApi(req, env, ctx, url) {
   if (m === 'POST' || m === 'PATCH') { const t = await req.text(); if (t.length > 40000) return fail(413, 'Payload too large'); b = t ? parse(t, null) : {}; if (!b || typeof b !== 'object') return fail(400, 'Invalid JSON body'); }
 
   // ----- sign-in: the only routes that work without a session -----
-  if (path === '/auth/start' && m === 'POST') {
+  const check = async (given, real) => safeEq(await hmac(env.FOUNDER_SECRET_KEY, 'c:' + String(given ?? '')), await hmac(env.FOUNDER_SECRET_KEY, 'c:' + String(real)));
+  const denied = async (what) => {
+    await fdAudit(env, req, 'auth.failed', what);
+    background(ctx, tg(env, `⚠️ QVMPXT Founder Vault: failed sign-in\n🌐 IP: ${req.headers.get('cf-connecting-ip') || 'unknown'}`));
+  };
+  // first screen: the password alone. Success only returns a short-lived ticket; the other layers are still required
+  if (path === '/auth/gate' && m === 'POST') {
     const pass = await fdGuard(env, req);
-    const check = async (given, real) => safeEq(await hmac(env.FOUNDER_SECRET_KEY, 'c:' + String(given ?? '')), await hmac(env.FOUNDER_SECRET_KEY, 'c:' + String(real)));
-    const ok = [await check(b.password, env.FOUNDER_PASSWORD), await check(b.pin, env.FOUNDER_PIN), await check(b.passphrase, env.FOUNDER_PASSPHRASE)];
-    if (!ok.every(Boolean)) {
-      await fdAudit(env, req, 'auth.failed', 'secrets');
-      background(ctx, tg(env, `⚠️ QVMPXT Founder Vault: failed sign-in\n🌐 IP: ${req.headers.get('cf-connecting-ip') || 'unknown'}`));
-      return fail(401, 'Verification failed');
-    }
+    if (!await check(b.password, env.FOUNDER_PASSWORD)) { await denied('password'); return fail(401, 'Incorrect password'); }
+    await pass();
+    return json({ gate: await fdSeal(env, { t: 'gate', ua: await fdUa(req), exp: Date.now() + FD_STAGE }) });
+  }
+  if (path === '/auth/start' && m === 'POST') {
+    const gate = await fdOpen(env, b.gate, 'gate');
+    if (!gate || gate.ua !== await fdUa(req)) return fail(410, 'Step expired. Enter your password again.');
+    const pass = await fdGuard(env, req);
+    const ok = [await check(b.pin, env.FOUNDER_PIN), await check(b.passphrase, env.FOUNDER_PASSPHRASE)];
+    if (!ok.every(Boolean)) { await denied('secrets'); return fail(401, 'Verification failed'); }
     await pass();
     const keys = await fdAll(env, 'SELECT id FROM founder_passkeys');
     let next = 'setup', cid, options;

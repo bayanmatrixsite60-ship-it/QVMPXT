@@ -372,6 +372,16 @@ main .fb.lt .btn:not(.pri):not(.wa):not(.glow){background:#fff;color:#0b1220;bor
 .fm-gate button{width:38px;height:38px;border-radius:50%;border:0;background:none;color:var(--mu);opacity:.26;cursor:pointer;display:grid;place-items:center;transition:opacity .2s,color .2s,transform .2s}
 .fm-gate button:hover,.fm-gate button:focus-visible{opacity:.95;color:#F59E0B;transform:scale(1.1);outline:0}
 .fm-gate svg{width:18px;height:18px}
+#fm-modal.fm-mo .fm-md.fm-plain{width:min(360px,100%)!important;padding:18px;background:#fff;color:#222;border:1px solid #ccc;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.35);-webkit-backdrop-filter:none;backdrop-filter:none;font-family:system-ui,sans-serif;animation:none}
+#fm-modal.fm-mo .fm-md.fm-plain:before{display:none}
+#fm-modal.fm-mo:has(.fm-plain){place-items:center;padding:16px;background:rgba(0,0,0,.55);-webkit-backdrop-filter:none;backdrop-filter:none}
+.fm-plain .fp-t{display:block;font-size:13px;color:#555;margin-bottom:10px}
+.fm-plain .fp-in{display:block;width:100%;box-sizing:border-box;min-height:42px;padding:9px 11px;font:inherit;font-size:16px;color:#222;background:#fff;border:1px solid #bbb;border-radius:6px}
+.fm-plain .fp-in:focus{outline:2px solid #888;outline-offset:0}
+.fm-plain .fp-err{font-size:12.5px;color:#444;min-height:18px;margin:6px 0}
+.fm-plain .fp-f{display:flex;justify-content:flex-end}
+.fm-plain .fp-b{font:inherit;font-size:13px;padding:7px 16px;color:#222;background:#eee;border:1px solid #bbb;border-radius:6px;cursor:pointer}
+.fm-plain .fp-b:disabled{opacity:.6}
 body.fm-on{overflow:hidden!important}
 body.fm-on #app,body.fm-on #bg{display:none!important}
 body.fm-mod{overflow:hidden}
@@ -1761,7 +1771,8 @@ document.addEventListener("change",e=>{const f=e.target;if(!f||f.id!=="mph"||!f.
 
    API CONTRACT (to be implemented in _worker.js, all JSON, all under /api/founder):
    Public (no token):
-     POST /auth/start            {password,pin,passphrase}  -> {ticket,next:"passkey"|"setup"|"done",options?,allowSkip?,token?,expiresIn?}
+     POST /auth/gate             {password}                 -> {gate}
+     POST /auth/start            {gate,pin,passphrase}      -> {ticket,next:"passkey"|"setup"|"done",options?,allowSkip?,token?,expiresIn?}
      POST /auth/passkey          {ticket,id,clientDataJSON,authenticatorData,signature} -> {token,expiresIn}
      POST /auth/passkey/register {ticket,id,name,clientDataJSON,attestationObject}      -> {token,expiresIn,recoveryCodes:[..]}
      POST /auth/recovery         {ticket,code}                                           -> {token,expiresIn}
@@ -1895,15 +1906,14 @@ const MO={el:null,prev:null,
 const xBtn=()=>`<button class="fm-x" data-fm="mclose" type="button" aria-label="Close">${ic("x")}</button>`;
 function confirmBox(o){FM.pend=o;MO.open(`<h2>${E(o.title)}</h2><p class="fm-sub" style="margin-top:8px">${E(o.text)}</p><div class="fm-mf"><button class="fm-btn" type="button" data-fm="mclose">Cancel</button><button class="fm-btn ${o.danger?"danger":"gold"}" type="button" data-fm="conf_ok">${E(o.ok||"Confirm")}</button></div>${xBtn()}`,{cls:"sm",label:o.title})}
 /* ---------- vault (5-layer authentication; all checks happen on the server) ---------- */
-const V={st:"creds",tk:"",op:null,skip:false,codes:null,pend:null,busy:false,err:"",done:false};
+const V={st:"creds",gk:"",tk:"",op:null,skip:false,codes:null,pend:null,busy:false,err:"",done:false};
 const LAYERS=[["Password","পাসওয়ার্ড"],["PIN","পিন"],["Passphrase","পাসফ্রেজ"],["Biometric","বায়োমেট্রিক"],["Session","সেশন"]];
-function stepper(){const c=V.done?5:V.st==="creds"?0:(V.st==="codes"||V.st==="issuing")?4:3;
+function stepper(){const c=V.done?5:V.st==="creds"?1:(V.st==="codes"||V.st==="issuing")?4:3;
  return`<div class="fm-step" aria-label="Verification progress">${LAYERS.map((l,i)=>{const k=i<c?"done":(i===c||(V.st==="creds"&&i<3))?"act":"";return`<div class="${k}"><i>${i<c?ic("check"):i+1}</i>${l[0]}<small>${l[1]}</small></div>`}).join("")}</div>`}
 const vErrH=()=>V.err?`<div class="fm-err" role="alert">${ic("warn")}<span>${E(V.err)}</span></div>`:"";
 function vBody(){
  if(V.st==="creds")return`<form data-fm-form="vcreds" autocomplete="off" novalidate>
- <label class="fm-lb" for="fm-v1">Master Password<em>মাস্টার পাসওয়ার্ড</em></label><span class="fm-pw"><input class="fm-in" id="fm-v1" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" autofocus><button class="fm-eye" type="button" data-fm="eye" data-t="fm-v1" aria-label="Show or hide">${ic("eye")}</button></span>
- <label class="fm-lb" for="fm-v2">6-Digit Security PIN<em>৬ সংখ্যার পিন</em></label><input class="fm-in fm-pin" id="fm-v2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" aria-label="6 digit security PIN">
+ <label class="fm-lb" for="fm-v2">6-Digit Security PIN<em>৬ সংখ্যার পিন</em></label><input class="fm-in fm-pin" id="fm-v2" type="password" inputmode="numeric" pattern="[0-9]*" maxlength="6" autocomplete="off" aria-label="6 digit security PIN" autofocus>
  <label class="fm-lb" for="fm-v3">Secret Passphrase<em>গোপন পাসফ্রেজ</em></label><span class="fm-pw"><input class="fm-in" id="fm-v3" type="password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"><button class="fm-eye" type="button" data-fm="eye" data-t="fm-v3" aria-label="Show or hide">${ic("eye")}</button></span>
  ${vErrH()}<div style="margin-top:18px"><button class="fm-btn gold wide" type="submit">${ic("lock")}Verify identity</button></div>
  <p class="fm-note">${ic("shield")}<span>Checked on the server. Nothing you type here is stored in this browser.</span></p></form>`;
@@ -1914,18 +1924,29 @@ function vBody(){
  return`<div style="text-align:center"><div class="fm-spin"></div><p class="fm-sub">${V.done?"Encrypted session token issued. Opening Founder Home…":"Issuing your encrypted session token…"}</p></div>`}
 const vHTML=()=>`<div class="fm-vh"><div class="fm-vseal">${ic("crown")}</div><h2>Founder Vault</h2><p class="fm-sub">ফাউন্ডার সিকিউরিটি ভল্ট · 5-layer verification</p></div>${xBtn()}${stepper()}<div id="fm-vb">${vBody()}</div>`;
 function vRender(keep){const m=$(".fm-md",MO.el||document);if(!m)return;m.innerHTML=vHTML();const f=$("[autofocus]",m)||$(".fm-fp",m);if(f&&!keep)try{f.focus({preventScroll:true})}catch{}}
-function vaultOpen(msg){Object.assign(V,{st:"creds",tk:"",op:null,skip:false,codes:null,pend:null,busy:false,err:msg||"",done:false});MO.open(vHTML(),{cls:"sm",label:"Founder Vault"})}
-const vFail=(m,shake)=>{V.err=m;vRender(true);const f=$("#fm-v1")||$("#fm-vr");if(f)try{f.focus({preventScroll:true})}catch{}if(shake){const d=$(".fm-md",MO.el);if(d){d.classList.remove("fm-shake");void d.offsetWidth;d.classList.add("fm-shake")}}};
+/* first screen: a plain password card with no branding; the vault appears only after the server accepts the password */
+const plainHTML=()=>`<form data-fm-form="vgate" autocomplete="off" novalidate><label class="fp-t" for="fm-v1">Only Founder</label><input class="fp-in" id="fm-v1" type="password" placeholder="Password" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" autofocus><div class="fp-err" id="fm-gerr" role="alert"></div><div class="fp-f"><button class="fp-b" type="submit">Entry</button></div></form>`;
+function vaultOpen(msg){Object.assign(V,{st:"gate",gk:"",tk:"",op:null,skip:false,codes:null,pend:null,busy:false,err:"",done:false});MO.open(plainHTML(),{cls:"sm fm-plain",label:"Only Founder"});if(msg)$("#fm-gerr").textContent=msg}
+async function vGate(f){
+ if(V.busy)return;const i=$("#fm-v1"),er=$("#fm-gerr"),p=i.value,sb=$("button[type=submit]",f),m=MO.el;
+ if(!p){er.textContent="Enter the password.";return}
+ V.busy=true;er.textContent="";sb.setAttribute("aria-busy","true");sb.disabled=true;
+ let r;
+ try{r=await api("/auth/gate",{m:"POST",auth:false,b:{password:p}});if(!r.gate)throw eRr("",503)}
+ catch(e){V.busy=false;if(MO.el!==m)return;i.value="";sb.disabled=false;sb.removeAttribute("aria-busy");er.textContent=e.status===401?"Incorrect password.":e.status===429?"Too many attempts. Try again later.":e.status===0?"Network error. Try again.":"Not available right now.";try{i.focus({preventScroll:true})}catch{}return}
+ V.busy=false;if(MO.el!==m)return;
+ V.st="creds";V.gk=r.gate;MO.open(vHTML(),{cls:"sm",label:"Founder Vault"})}
+const vFail=(m,shake)=>{V.err=m;vRender(true);const f=$("#fm-v2")||$("#fm-vr");if(f)try{f.focus({preventScroll:true})}catch{}if(shake){const d=$(".fm-md",MO.el);if(d){d.classList.remove("fm-shake");void d.offsetWidth;d.classList.add("fm-shake")}}};
 const authMsg=e=>e.status===429?"Too many attempts. Try again in "+Math.max(1,Math.ceil(n(e.j&&e.j.retryAfter)||60))+" seconds.":(e.status===0||e.status>=500||e.status===404||e.status===503)?e.message:"Verification failed. Check your details and try again.";
 async function vCreds(f){
- if(V.busy)return;const p=$("#fm-v1").value,pin=$("#fm-v2").value.trim(),ps=$("#fm-v3").value;
- if(!p||!ps)return vFail("Enter your master password and secret passphrase.");
+ if(V.busy)return;const pin=$("#fm-v2").value.trim(),ps=$("#fm-v3").value;
+ if(!ps)return vFail("Enter your secret passphrase.");
  if(!/^\d{6}$/.test(pin))return vFail("The security PIN must be exactly 6 digits.");
  V.busy=true;const sb=$("button[type=submit]",f);if(sb)sb.setAttribute("aria-busy","true");
- const wipe=()=>["fm-v1","fm-v2","fm-v3"].forEach(i=>{const e=$("#"+i);if(e)e.value=""});
+ const wipe=()=>["fm-v2","fm-v3"].forEach(i=>{const e=$("#"+i);if(e)e.value=""});
  let r;
- try{r=await api("/auth/start",{m:"POST",auth:false,b:{password:p,pin,passphrase:ps}})}
- catch(e){V.busy=false;wipe();return vFail(authMsg(e),true)}
+ try{r=await api("/auth/start",{m:"POST",auth:false,b:{gate:V.gk,pin,passphrase:ps}})}
+ catch(e){V.busy=false;wipe();if(e.status===410)return vaultOpen("Time expired. Enter the password again.");return vFail(authMsg(e),true)}
  V.busy=false;wipe();
  V.tk=r.ticket||"";V.op=r.options||null;V.skip=!!r.allowSkip;V.err="";
  if(r.token)return vDone(r);
@@ -2136,7 +2157,7 @@ const ACT={
  vbio:()=>vBio(),vreg:()=>vReg(),vskip:()=>vSkip(),
  vrec(){V.st="recovery";V.err="";vRender()},
  vbioback(){V.st="passkey";V.err="";vRender()},
- vback(){V.st="creds";V.tk="";V.op=null;V.err="";vRender()},
+ vback(){vaultOpen()},
  async vcopy(){try{await navigator.clipboard.writeText((V.codes||[]).join("\n"));note("Recovery codes copied")}catch{note("Copy is blocked. Select the codes manually.")}},
  vdl(){dl("qvmpxt-founder-recovery-codes.txt","QVMPXT Founder recovery codes (each works once)\n\n"+(V.codes||[]).join("\n")+"\n","text/plain")},
  vcont(){if(V.pend)vDone(V.pend)},
@@ -2180,7 +2201,7 @@ async function projPatch(id,body){const r=await api("/projects/"+encodeURICompon
  FM.data.ov=null;FM.data.aud=null;if(FM.view==="control"){out(controlHTML());renderOrgs()}refreshAudit()}
 /* ---------- forms ---------- */
 const FORMS={
- vcreds:f=>vCreds(f),vrec:f=>vRecovery(f),
+ vgate:f=>vGate(f),vcreds:f=>vCreds(f),vrec:f=>vRecovery(f),
  quota:f=>busy($("button[type=submit]",f),async()=>{const o=orgById(FM.tgt);if(!o)throw Error("Institution not found");const ai=Math.round(n($("#fm-qa").value)),st=Math.round(n($("#fm-qs").value));if(ai<0||st<0)throw Error("Values cannot be negative");await orgAct(o.id,{action:"quota",ai,students:st},"Quota updated for "+o.name);FM.data.ai=null;MO.close()}),
  paid:f=>busy($("button[type=submit]",f),async()=>{const o=orgById(FM.tgt);if(!o)throw Error("Institution not found");const amt=n($("#fm-pa").value);if(!(amt>0))throw Error("Enter the amount received");await orgAct(o.id,{action:"paid",amount:amt,method:$("#fm-pm").value,ref:$("#fm-pr").value.trim().slice(0,60)},"Payment recorded for "+o.name);FM.data.led=null;MO.close()})};
 FORMS.orgdel=f=>busy($("button[type=submit]",f),async()=>{const o=orgById(FM.tgt);if(!o)throw Error("Institution not found");if($("#fm-dc").value.trim().toUpperCase()!=="DELETE")throw Error("Type DELETE to confirm");
