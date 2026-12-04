@@ -2064,7 +2064,7 @@ function renderOrgs(){const box=$("#fm-orgs");if(!box)return;const all=instList(
  const err=FM.data.inst&&FM.data.inst.err;
  box.innerHTML=err?`<div class="fm-empty err"><b>Institutions could not be loaded</b>${E(err)}<br><button class="fm-btn sm" type="button" data-fm="retry">${ic("refresh")}Try again</button></div>`:!all.length?`<div class="fm-empty"><b>No institutions yet</b>Use “Add institution”, or connect the ClasSphera server to the sync API.</div>`:!list.length?`<div class="fm-empty">No institution matches these filters.</div>`:`<div class="fm-ts">${orgsTable(list)}</div>`;
  const c=$("#fm-ocnt");if(c)c.textContent=`Showing ${list.length} of ${all.length}`;const k=$("#fm-ck");if(k)k.innerHTML=classKpis(all);const g=$("#fm-gone");if(g)g.innerHTML=goneHTML()}
-function classCard(p){const plans=((FM.data.inst&&FM.data.inst.v&&FM.data.inst.v.plans)||["Campus","Sovereign","Institution Pro"]);
+function classCard(p){const plans=((FM.data.inst&&FM.data.inst.v&&FM.data.inst.v.plans)||["Starter","Institution","Campus","Sovereign","Institution Pro"]);
  return`<section class="fm-pc fm-glass${colCls(p.id)}" style="--ac:${p.ac}" id="pc-${E(p.id)}">${pcHead(p)}<div class="fm-pc-b"><div class="fm-kstrip" id="fm-ck"></div>
  <div class="fm-bar"><input class="fm-in" id="fm-oq" type="search" placeholder="Search institution, plan or payment method…" aria-label="Search institutions" value="${E(FM.f.q)}"><select class="fm-in" id="fm-op" aria-label="Filter by plan"><option value="">All plans</option>${plans.map(x=>`<option ${FM.f.plan===x?"selected":""}>${E(x)}</option>`).join("")}</select><select class="fm-in" id="fm-os" aria-label="Filter by status"><option value="">All status</option>${[["active","Active"],["suspended","Suspended"],["banned","Banned"],["pending","Pending"]].map(x=>`<option value="${x[0]}" ${FM.f.status===x[0]?"selected":""}>${x[1]}</option>`).join("")}</select><select class="fm-in" id="fm-oy" aria-label="Filter by payment"><option value="">All payments</option><option value="due" ${FM.f.pay==="due"?"selected":""}>Has dues</option><option value="paid" ${FM.f.pay==="paid"?"selected":""}>Paid up</option></select><span class="fm-cnt" id="fm-ocnt"></span><button class="fm-btn sm gold" type="button" data-fm="add_org">${ic("plus")}Add institution</button></div><div id="fm-orgs"></div><div id="fm-gone"></div></div></section>`}
 function genCard(p){const m=p.metrics||{},maint=!!p.maintenance||String(p.status).toLowerCase()==="maintenance",k=(l,v,c)=>`<div class="fm-ks2"><small>${l}</small><b class="${c||""}">${v}</b></div>`,extra=(p.api||p.db||p.notes||p.createdAt);
@@ -2097,7 +2097,7 @@ function orgForm(o){const x=o||{plan:"Campus",currency:"BDT",method:"bKash",purc
  const f=(k,l,bn,type,extra)=>`<div><label class="fm-lb" for="fm-o-${k}">${l}<em>${bn}</em></label><input class="fm-in" id="fm-o-${k}" type="${type||"text"}" value="${E(x[k]!=null?x[k]:type==="number"?0:"")}" ${extra||""}></div>`;
  const sel=(k,l,bn,list)=>`<div><label class="fm-lb" for="fm-o-${k}">${l}<em>${bn}</em></label><select class="fm-in" id="fm-o-${k}">${[...new Set(x[k]?[...list,x[k]]:list)].map(v=>`<option ${x[k]===v?"selected":""}>${E(v)}</option>`).join("")}</select></div>`;
  const num0='min="0" step="1" inputmode="numeric"';
- return`<h2>${o?"Edit institution":"Add institution"}</h2><p class="fm-sub">প্রতিষ্ঠানের তথ্য</p><form data-fm-form="org" data-id="${E(o?o.id:"")}" novalidate><div class="fm-row2">${f("name","Institution name","প্রতিষ্ঠান","text",'maxlength="140" autofocus')}${sel("plan","Plan","প্ল্যান",["Campus","Sovereign","Institution Pro"])}${f("purchasedAt","Purchase date","কেনার তারিখ","date")}${f("dueDate","Due date (optional)","বকেয়ার শেষ তারিখ","date")}${sel("method","Payment method","মাধ্যম",["bKash","Nagad","Rocket","Bank transfer","Card (Stripe)","Bitcoin","Cash"])}${sel("currency","Currency","মুদ্রা",["BDT","USD"])}${f("total","Total price","মোট মূল্য","number",'min="0" step="0.01"')}${o?"":f("paid","Amount paid","পরিশোধিত","number",'min="0" step="0.01"')}${f("students","Students","স্টুডেন্ট","number",num0)}${f("studentLimit","Student limit","সীমা","number",num0)}${f("aiLimit","Monthly AI limit","এআই কোটা","number",num0)}${f("contact","Contact","যোগাযোগ","text",'maxlength="160"')}${f("externalId","External ID (for sync)","সিঙ্ক আইডি","text",'maxlength="80"')}</div><div class="fm-mf"><button class="fm-btn" type="button" data-fm="mclose">Cancel</button><button class="fm-btn gold" type="submit">${ic("check")}Save</button></div></form>${xBtn()}`}
+ return`<h2>${o?"Edit institution":"Add institution"}</h2><p class="fm-sub">প্রতিষ্ঠানের তথ্য</p><form data-fm-form="org" data-id="${E(o?o.id:"")}" novalidate><div class="fm-row2">${f("name","Institution name","প্রতিষ্ঠান","text",'maxlength="140" autofocus')}${sel("plan","Plan","প্ল্যান",["Starter","Institution","Campus","Sovereign","Institution Pro"])}${f("purchasedAt","Purchase date","কেনার তারিখ","date")}${f("dueDate","Due date (optional)","বকেয়ার শেষ তারিখ","date")}${sel("method","Payment method","মাধ্যম",["bKash","Nagad","Rocket","Bank transfer","Card (Stripe)","Bitcoin","Cash"])}${sel("currency","Currency","মুদ্রা",["BDT","USD"])}${f("total","Total price","মোট মূল্য","number",'min="0" step="0.01"')}${o?"":f("paid","Amount paid","পরিশোধিত","number",'min="0" step="0.01"')}${f("students","Students","স্টুডেন্ট","number",num0)}${f("studentLimit","Student limit","সীমা","number",num0)}${f("aiLimit","Monthly AI limit","এআই কোটা","number",num0)}${f("contact","Contact","যোগাযোগ","text",'maxlength="160"')}${f("externalId","External ID (for sync)","সিঙ্ক আইডি","text",'maxlength="80"')}</div><div class="fm-mf"><button class="fm-btn" type="button" data-fm="mclose">Cancel</button><button class="fm-btn gold" type="submit">${ic("check")}Save</button></div></form>${xBtn()}`}
 /* ---------- add project ---------- */
 const CATS=["SaaS platform","Digital store","AI portal","Education","Internal tool","Marketing site","Other"];
 const projForm=()=>`<h2>Add New Project</h2><p class="fm-sub">নতুন প্রজেক্ট যোগ করুন. It will appear as a new card in the Control Room.</p><form data-fm-form="proj" novalidate><label class="fm-lb" for="fm-an">Project name<em>প্রজেক্টের নাম</em> *</label><input class="fm-in" id="fm-an" maxlength="60" autocomplete="off" required autofocus><label class="fm-lb" for="fm-au">Domain / URL<em>ডোমেইন</em> *</label><input class="fm-in" id="fm-au" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://example.com" required><div class="fm-row2"><div><label class="fm-lb" for="fm-ac">Category<em>ক্যাটাগরি</em></label><select class="fm-in" id="fm-ac">${CATS.map(c=>`<option>${c}</option>`).join("")}</select></div><div><label class="fm-lb" for="fm-ad">Database reference<em>ডেটাবেজ</em></label><input class="fm-in" id="fm-ad" list="fm-dbs" maxlength="60" autocomplete="off" placeholder="QVMPXT_DB"><datalist id="fm-dbs"><option value="QVMPXT_DB"><option value="CLASSPHERA_DB"><option value="KV"></datalist></div></div><label class="fm-lb" for="fm-ai">API endpoint<em>এপিআই এন্ডপয়েন্ট</em></label><input class="fm-in" id="fm-ai" inputmode="url" autocapitalize="off" spellcheck="false" placeholder="https://example.com/api"><label class="fm-lb" for="fm-ano">Notes<em>নোট</em></label><textarea class="fm-in" id="fm-ano" maxlength="500"></textarea><div class="fm-mf"><button class="fm-btn" type="button" data-fm="mclose">Cancel</button><button class="fm-btn gold" type="submit">${ic("plus")}Create project</button></div></form>${xBtn()}`;
@@ -2269,7 +2269,7 @@ const st=document.createElement("style");st.textContent=css;document.head.append
 IC.radar='<circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="4"/><path d="M12 12l6-6"/>';IC.send='<path d="M22 2L11 13"/><path d="M22 2l-7 20-4-9-9-4z"/>';IC.crown2=IC.crown;
 VIEWS.push(["live","trend","Live Telemetry","লাইভ প্রজেক্ট পালস"],["threat","radar","Security & Threat Radar","হ্যাকিং ও হুমকি পর্যবেক্ষণ"],["msg","send","High-Command Messages","অফিসিয়াল বার্তা ও সতর্কবার্তা"]);
 Object.assign(OST,{banned:["bad","Banned"],kicked:["bad","Kicked"]});
-const PLC=["Campus","Sovereign","Institution Pro"],KINDS={notice:"Official Notice",payment:"Payment Reminder",appreciation:"Special Appreciation",warning:"Red Warning"};
+const PLC=["Starter","Institution","Campus","Sovereign","Institution Pro"],KINDS={notice:"Official Notice",payment:"Payment Reminder",appreciation:"Special Appreciation",warning:"Red Warning"};
 const ago=t=>{const s=Math.max(0,Math.round((Date.now()-n(t))/1e3));return!t?"never":s<60?s+"s ago":s<3600?Math.round(s/60)+"m ago":s<86400?Math.round(s/3600)+"h ago":dt(t)};
 const lsp=(d,c)=>{d=(d||[]).map(n);if(d.length<2)return`<div class="fm-sub" style="font-size:12px">Waiting for live samples…</div>`;const mx=Math.max(1,...d),W=240,H=54,p=d.map((v,i)=>`${(i/(d.length-1)*W).toFixed(1)},${(H-5-(H-12)*v/mx).toFixed(1)}`).join(" ");return`<svg viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="width:100%;height:54px" role="img" aria-label="Live pulse"><polygon points="0,${H} ${p} ${W},${H}" fill="${c||"#6366F1"}" opacity=".18"/><polyline points="${p}" fill="none" stroke="${c||"#F59E0B"}" stroke-width="2.2" stroke-linejoin="round" stroke-linecap="round"/></svg>`};
 /* ---- 1. live telemetry ---- */
@@ -2339,6 +2339,434 @@ Object.assign(VIEW,{async live(q,f){out(liveSlot()+`<div></div>`);liveStart()},a
 window.__qvLive={liveSlot,liveStart};
 FM.__x={liveSlot,liveStart};
 })();
+
+/* ===================== COMMAND PALETTE (additive module) ===================== */
+(()=>{
+if(window.__qvCP)return;window.__qvCP=1;
+Object.assign(IC,{
+ cp_bolt:'<path d="M13 2 3 14h9l-1 8 10-12h-9z"/>',
+ cp_filter:'<path d="M22 3H2l8 9.46V19l4 2v-8.54z"/>',
+ cp_ret:'<path d="M9 10 4 15l5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/>',
+ cp_clock:'<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+ cp_card:'<rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/>',
+ cp_pen:'<path d="M12 20h9"/><path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4Z"/>'
+});
+const CP={open:false,q:"",sel:0,items:[],shown:[],load:0,prev:null};
+const RK="qv_fmr",MAC=/Mac|iPhone|iPad/.test(navigator.platform||navigator.userAgent||"");
+const recent=()=>{try{return JSON.parse(sessionStorage.getItem(RK)||"[]")}catch{return[]}};
+const pushRecent=k=>{try{sessionStorage.setItem(RK,JSON.stringify([k,...recent().filter(x=>x!==k)].slice(0,6)))}catch{}};
+const lc=s=>String(s==null?"":s).toLowerCase();
+const GRP={recent:["Recent","সাম্প্রতিক","cp_clock","#7DD3FC"],nav:["Pages","পেজ","layout","#818CF8"],act:["Quick actions","দ্রুত কাজ","cp_bolt","#FBBF24"],org:["Institutions","প্রতিষ্ঠান","build","#38BDF8"],filter:["Filters","ফিল্টার","cp_filter","#C084FC"],pay:["Payments","পেমেন্ট","cp_card","#34D399"]};
+const TONE={ok:"#34D399",bad:"#FB7185",warn:"#FBBF24",info:"#7DD3FC",idle:"#94A3B8"};
+const money=(o,v)=>(o.currency==="USD"?"$":"৳")+num(v);
+const css=`
+#fm-cp{--f0:#090D16;--f1:#0F172A;--fbd:rgba(255,255,255,.09);--fgold2:#FBBF24;--ftx:#E8EDF5;--fmu:#94A3B8;--fmu2:#64748B;--ice:#7DD3FC;--ice2:#38BDF8;position:fixed;inset:0;z-index:300;display:flex;align-items:flex-start;justify-content:center;padding:11vh 12px 0;font-family:"Inter","Noto Sans Bengali","Hind Siliguri","Segoe UI",ui-sans-serif,system-ui,sans-serif;color:var(--ftx);-webkit-font-smoothing:antialiased;line-height:1.45}
+#fm-cp *{box-sizing:border-box}
+#fm-cp[hidden]{display:none}
+#fm-cp .cp-bd{position:absolute;inset:0;background:radial-gradient(900px 500px at 50% 0,rgba(56,189,248,.12),transparent 65%),rgba(4,7,14,.72);-webkit-backdrop-filter:blur(10px) saturate(130%);backdrop-filter:blur(10px) saturate(130%);animation:cpFade .18s ease both}
+#fm-cp .cp-box{position:relative;width:min(680px,100%);max-height:min(76dvh,660px);display:flex;flex-direction:column;border-radius:20px;border:1px solid rgba(125,211,252,.22);background:linear-gradient(180deg,rgba(23,32,52,.96),rgba(11,17,30,.97));box-shadow:0 0 0 1px rgba(255,255,255,.03) inset,0 1px 0 rgba(255,255,255,.08) inset,0 30px 80px -10px rgba(0,0,0,.75),0 0 60px -20px rgba(56,189,248,.45);overflow:hidden;animation:cpIn .2s cubic-bezier(.2,.8,.2,1) both}
+#fm-cp .cp-box::before{content:"";position:absolute;inset:0 0 auto 0;height:1px;background:linear-gradient(90deg,transparent,rgba(125,211,252,.7),rgba(129,140,248,.6),transparent);pointer-events:none}
+@keyframes cpIn{from{opacity:0;transform:translateY(-10px) scale(.975)}to{opacity:1;transform:none}}
+@keyframes cpFade{from{opacity:0}to{opacity:1}}
+@keyframes cpSpin{to{transform:rotate(360deg)}}
+#fm-cp .cp-in{display:flex;align-items:center;gap:10px;padding:14px 14px 12px 16px;border-bottom:1px solid var(--fbd)}
+#fm-cp .cp-in>svg{width:20px;height:20px;flex:none;color:var(--ice);filter:drop-shadow(0 0 6px rgba(56,189,248,.55))}
+#fm-cp input{flex:1;min-width:0;background:transparent;border:0;outline:0;color:var(--ftx);font:inherit;font-size:16px;font-weight:500;padding:6px 0;caret-color:var(--ice2)}
+#fm-cp input::placeholder{color:var(--fmu2)}
+#fm-cp .cp-sp{width:16px;height:16px;border-radius:50%;border:2px solid rgba(125,211,252,.25);border-top-color:var(--ice);animation:cpSpin .7s linear infinite;flex:none;opacity:0;transition:opacity .15s}
+#fm-cp .cp-sp.on{opacity:1}
+#fm-cp kbd{font:600 11px/1 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;color:var(--fmu);padding:4px 6px;border-radius:7px;border:1px solid var(--fbd);background:rgba(255,255,255,.04);white-space:nowrap}
+#fm-cp .cp-x{display:none;width:34px;height:34px;border-radius:10px;border:1px solid var(--fbd);background:rgba(255,255,255,.05);color:var(--ftx);cursor:pointer;align-items:center;justify-content:center;flex:none}
+#fm-cp .cp-x svg{width:16px;height:16px}
+#fm-cp .cp-md{display:flex;gap:6px;padding:9px 14px;overflow-x:auto;scrollbar-width:none;border-bottom:1px solid var(--fbd);flex:none}
+#fm-cp .cp-md::-webkit-scrollbar{display:none}
+#fm-cp .cp-md button{flex:none;display:inline-flex;align-items:center;gap:6px;padding:5px 11px;border-radius:99px;border:1px solid var(--fbd);background:rgba(255,255,255,.03);color:var(--fmu);font:inherit;font-size:12px;font-weight:600;cursor:pointer;transition:background .15s,border-color .15s,color .15s}
+#fm-cp .cp-md button b{font:700 11px ui-monospace,Menlo,monospace;color:var(--ice)}
+#fm-cp .cp-md button:hover,#fm-cp .cp-md button.on{background:rgba(56,189,248,.12);border-color:rgba(125,211,252,.4);color:var(--ftx)}
+#fm-cp .cp-list{flex:1;overflow-y:auto;overscroll-behavior:contain;padding:6px 8px 8px;scrollbar-width:thin;scrollbar-color:rgba(125,211,252,.3) transparent;scroll-padding:36px 0 8px}
+#fm-cp .cp-gh{display:flex;align-items:center;gap:8px;padding:12px 10px 6px;font-size:11px;font-weight:700;letter-spacing:.09em;text-transform:uppercase;color:var(--fmu2)}
+#fm-cp .cp-gh em{font-style:normal;letter-spacing:0;text-transform:none;font-weight:500;color:var(--fmu2);opacity:.8}
+#fm-cp .cp-gh span{margin-inline-start:auto;font-weight:600;letter-spacing:0}
+#fm-cp .cp-r{position:relative;display:grid;grid-template-columns:38px 1fr auto;gap:12px;align-items:center;padding:9px 10px;border-radius:14px;cursor:pointer;border:1px solid transparent;transition:background .12s,border-color .12s;min-height:52px}
+#fm-cp .cp-r.on{background:linear-gradient(90deg,rgba(56,189,248,.16),rgba(99,102,241,.09));border-color:rgba(125,211,252,.22)}
+#fm-cp .cp-r.on::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:3px;background:linear-gradient(180deg,#7DD3FC,#818CF8);box-shadow:0 0 12px rgba(56,189,248,.8)}
+#fm-cp .cp-ic{width:38px;height:38px;border-radius:12px;display:grid;place-items:center;background:color-mix(in srgb,var(--c) 15%,transparent);border:1px solid color-mix(in srgb,var(--c) 32%,transparent);color:var(--c)}
+#fm-cp .cp-ic svg{width:18px;height:18px}
+#fm-cp .cp-tx{min-width:0}
+#fm-cp .cp-t{font-size:14.5px;font-weight:650;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#fm-cp .cp-t mark{background:none;color:var(--ice);text-shadow:0 0 14px rgba(56,189,248,.6);text-decoration:underline;text-decoration-color:rgba(125,211,252,.45);text-underline-offset:3px}
+#fm-cp .cp-s{font-size:12.5px;color:var(--fmu);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#fm-cp .cp-s mark{background:none;color:var(--ice)}
+#fm-cp .cp-ch{display:flex;gap:6px;margin-top:6px;flex-wrap:wrap}
+#fm-cp .cp-ch button{display:inline-flex;align-items:center;gap:5px;padding:4px 10px;border-radius:99px;border:1px solid var(--fbd);background:rgba(255,255,255,.05);color:var(--ftx);font:inherit;font-size:11.5px;font-weight:650;cursor:pointer;transition:background .15s,border-color .15s}
+#fm-cp .cp-ch svg{width:13px;height:13px;flex:none}
+#fm-cp .cp-ch button:hover{background:rgba(56,189,248,.16);border-color:rgba(125,211,252,.45)}
+#fm-cp .cp-mt{display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:12px;color:var(--fmu);white-space:nowrap}
+#fm-cp .cp-pill{display:inline-flex;align-items:center;gap:6px;padding:2px 9px;border-radius:99px;font-size:11.5px;font-weight:700;color:var(--c);background:color-mix(in srgb,var(--c) 13%,transparent);border:1px solid color-mix(in srgb,var(--c) 30%,transparent)}
+#fm-cp .cp-pill i{width:6px;height:6px;border-radius:50%;background:var(--c);box-shadow:0 0 8px var(--c)}
+#fm-cp .cp-go{display:none;color:var(--ice)}
+#fm-cp .cp-r.on .cp-go{display:inline-flex}
+#fm-cp .cp-go svg{width:16px;height:16px}
+#fm-cp .cp-em{padding:34px 18px 26px;text-align:center;color:var(--fmu)}
+#fm-cp .cp-em b{display:block;color:var(--ftx);font-size:15px;margin-bottom:4px}
+#fm-cp .cp-em div{display:flex;gap:6px;justify-content:center;flex-wrap:wrap;margin-top:14px}
+#fm-cp .cp-em button{padding:6px 12px;border-radius:99px;border:1px solid var(--fbd);background:rgba(255,255,255,.05);color:var(--ftx);font:inherit;font-size:12.5px;font-weight:600;cursor:pointer}
+#fm-cp .cp-ft{display:flex;gap:14px;align-items:center;padding:10px 14px;border-top:1px solid var(--fbd);font-size:12px;color:var(--fmu2);flex:none;background:rgba(255,255,255,.015)}
+#fm-cp .cp-ft span{display:inline-flex;align-items:center;gap:6px}
+#fm-cp .cp-ft .r{margin-inline-start:auto}
+#fm-cp .cp-sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.cp-open{display:inline-flex;align-items:center;gap:9px;min-height:40px;padding:0 10px 0 12px;border-radius:12px;border:1px solid rgba(125,211,252,.25);background:linear-gradient(180deg,rgba(56,189,248,.1),rgba(255,255,255,.03));color:#E8EDF5;font:600 13px "Inter","Noto Sans Bengali",system-ui,sans-serif;cursor:pointer;transition:border-color .2s,box-shadow .2s,transform .15s}
+.cp-open:hover{border-color:rgba(125,211,252,.6);box-shadow:0 0 22px -6px rgba(56,189,248,.6)}
+.cp-open:active{transform:scale(.97)}
+.cp-open svg{width:17px;height:17px;color:#7DD3FC}
+.cp-open kbd{font:600 11px/1 ui-monospace,Menlo,monospace;color:#94A3B8;padding:4px 6px;border-radius:7px;border:1px solid rgba(255,255,255,.1);background:rgba(255,255,255,.04)}
+body.fm-cpo #fm-root{overflow:hidden}
+@media (max-width:640px){
+ #fm-cp{padding:calc(env(safe-area-inset-top,0px) + 8px) 8px 0}
+ #fm-cp .cp-box{max-height:calc(100dvh - 24px - env(safe-area-inset-top,0px));border-radius:18px}
+ #fm-cp .cp-in kbd{display:none}#fm-cp .cp-x{display:inline-flex}
+ #fm-cp .cp-ft{display:none}
+ #fm-cp .cp-mt span:not(.cp-pill){display:none}
+ #fm-cp .cp-pill{padding:2px 8px}
+ .cp-open{padding:0;width:40px;justify-content:center}.cp-open span,.cp-open kbd{display:none}
+}
+@media (hover:none){#fm-cp .cp-ft .h{display:none}}
+@media (prefers-reduced-motion:reduce){#fm-cp .cp-box,#fm-cp .cp-bd{animation:none}#fm-cp .cp-sp{animation-duration:1.4s}}
+`;
+const st=document.createElement("style");st.id="fm-cp-css";st.textContent=css;document.head.appendChild(st);
+
+/* ---------- data sources ---------- */
+function applyFilter(o){FM.f=Object.assign({q:"",plan:"",status:"",pay:""},o);setView("control")}
+function build(){
+ const L=[];
+ VIEWS.filter(v=>VIEW[v[0]]).forEach(v=>L.push({k:"v:"+v[0],g:"nav",t:v[2],s:v[3],kw:v[0]+" go open page view "+v[3],ic:v[1],tag:FM.view===v[0]?["Current","info"]:null,run:()=>{if(FM.view!==v[0])setView(v[0])}}));
+ const A=(k,t,s,kw,icn,run,tone)=>L.push({k:"a:"+k,g:"act",t,s,kw,ic:icn,run,tone});
+ A("add","Add institution","নতুন প্রতিষ্ঠান যোগ করুন","new create register add institution school madrasa university নতুন প্রতিষ্ঠান","plus",()=>ACT.add_org());
+ A("refresh","Refresh all data","সব তথ্য রিফ্রেশ","reload sync update refresh রিফ্রেশ","refresh",()=>ACT.refresh());
+ A("menu","Open Founder menu","ফাউন্ডার মেনু","drawer menu navigation মেনু","menu",()=>ACT.menu());
+ A("pub","Back to public QVMPXT","সাধারণ মোড","public site leave home সাধারণ","globe",()=>ACT.pub());
+ A("exit","Exit Founder Mode","ফাউন্ডার মোড থেকে বের হন","logout sign out lock end session exit বের লগআউট","out",()=>ACT.exit());
+ const I=instList(),have=[...new Set(I.map(o=>o.plan).filter(Boolean))],base=((FM.data.inst&&FM.data.inst.v&&FM.data.inst.v.plans)||["Starter","Institution","Campus","Sovereign","Institution Pro"]),plans=[...new Set([...base,...have])];
+ plans.forEach(p=>{const c=I.filter(o=>o.plan===p).length;L.push({k:"f:p:"+p,g:"filter",t:"Show "+p+" plan",s:c+" institution"+(c===1?"":"s"),kw:"filter plan "+p,ic:"cp_filter",run:()=>applyFilter({plan:p})})});
+ [["active","Active"],["suspended","Suspended"],["banned","Banned"],["pending","Pending"]].forEach(x=>{const c=I.filter(o=>lc(o.status||"active")===x[0]).length;L.push({k:"f:s:"+x[0],g:"filter",t:"Show "+x[1]+" institutions",s:c+" institution"+(c===1?"":"s"),kw:"filter status "+x[0],ic:"cp_filter",run:()=>applyFilter({status:x[0]})})});
+ L.push({k:"f:y:due",g:"filter",t:"Show institutions with dues",s:I.filter(o=>n(o.due)>0).length+" with outstanding dues",kw:"filter payment due overdue unpaid owe বকেয়া",ic:"cp_filter",run:()=>applyFilter({pay:"due"})});
+ I.forEach(o=>{const sk=lc(o.status||"active"),ost=OST[sk]||["idle",o.status||"—"],due=n(o.due);
+  L.push({k:"o:"+o.id,g:"org",t:o.name||"Unnamed institution",s:[o.plan||"No plan",num(o.students)+" students",o.contact].filter(Boolean).join(" · "),kw:[o.id,o.externalId,o.plan,o.status,o.method,o.contact,"institution school"].join(" "),ic:"build",tag:[ost[1],ost[0]],meta:due>0?"Due "+money(o,due):(o.vip?"VIP":""),
+   run:()=>ACT.org_cmd({dataset:{id:o.id}}),
+   chips:[["Edit","cp_pen",()=>ACT.org_edit({dataset:{id:o.id}})],["Dues","cp_card",()=>ACT.org_paid({dataset:{id:o.id}})],["Quota","gauge",()=>ACT.org_quota({dataset:{id:o.id}})]]})});
+ const led=(FM.data.led&&FM.data.led.v&&FM.data.led.v.entries)||[];
+ led.slice(0,400).forEach(x=>{const ref=x.ref||x.id;L.push({k:"p:"+x.id,g:"pay",t:(x.customer||"Payment")+(ref?" · "+ref:""),s:[x.project,x.plan,x.method,x.at?dt(x.at):""].filter(Boolean).join(" · "),kw:[x.customer,x.project,x.plan,x.ref,x.method,x.id].join(" "),ic:"cp_card",meta:x.paid!=null&&n(x.paid)?money(x,x.paid):"",run:()=>{FM.lf={q:String(ref||x.customer||""),project:"",status:"",method:"",from:"",to:""};setView("ledger")}})});
+ return L}
+/* ---------- search ---------- */
+const subseq=(w,t)=>{let i=0;for(const c of t)if(c===w[i]&&++i===w.length)return true;return false};
+function score(it,toks){const t=lc(it.t),h=t+" "+lc(it.s)+" "+lc(it.kw);let sc=0;
+ for(const w of toks){const p=t.indexOf(w);
+  if(p===0)sc+=100;else if(p>0&&/[\s\-_·.@]/.test(t[p-1]))sc+=70;else if(p>0)sc+=45;
+  else if(h.indexOf(w)>=0)sc+=22;else if(w.length>=3&&subseq(w,t))sc+=8;else return -1}
+ return sc-t.length*.05}
+function hl(text,toks){const s=String(text==null?"":text),l=lc(s),R=[];
+ toks.forEach(w=>{const p=l.indexOf(w);if(w&&p>=0)R.push([p,p+w.length])});
+ if(!R.length)return E(s);R.sort((a,b)=>a[0]-b[0]);const M=[];R.forEach(r=>{const z=M[M.length-1];if(z&&r[0]<=z[1])z[1]=Math.max(z[1],r[1]);else M.push(r.slice())});
+ let o="",i=0;M.forEach(r=>{o+=E(s.slice(i,r[0]))+"<mark>"+E(s.slice(r[0],r[1]))+"</mark>";i=r[1]});return o+E(s.slice(i))}
+const MODES={"":null,">":["act","filter"],"@":["org"],"#":["pay"],"/":["nav"]};
+function results(){
+ let q=CP.q.replace(/^\s+/,""),mode="";if(MODES[q[0]]){mode=q[0];q=q.slice(1)}
+ q=q.trim();const toks=lc(q).split(/\s+/).filter(Boolean),allow=MODES[mode],all=CP.items.filter(x=>!allow||allow.includes(x.g)),G={};
+ const CAP={nav:6,act:5,org:8,filter:6,pay:6};
+ if(!toks.length){
+  const byK=Object.fromEntries(CP.items.map(x=>[x.k,x]));
+  if(!allow){const r=recent().map(k=>byK[k]).filter(Boolean).slice(0,5);if(r.length)G.recent=r.map(x=>Object.assign({},x,{rg:x.g}));}
+  const pick=(g,k)=>all.filter(x=>x.g===g).slice(0,k);
+  if(allow){allow.forEach(g=>G[g]=all.filter(x=>x.g===g).slice(0,g==="org"?30:g==="pay"?20:12))}
+  else{G.nav=pick("nav",8);G.act=pick("act",5);const o=all.filter(x=>x.g==="org").slice().sort((a,b)=>(/bad|warn/.test(b.tag&&b.tag[1])?1:0)-(/bad|warn/.test(a.tag&&a.tag[1])?1:0)||(b.meta?1:0)-(a.meta?1:0)).slice(0,4);if(o.length)G.org=o}
+  return{G,order:Object.keys(G).filter(g=>G[g].length),toks}}
+ const best={};
+ all.forEach(it=>{const s=score(it,toks);if(s<0)return;(G[it.g]=G[it.g]||[]).push([s,it])});
+ Object.keys(G).forEach(g=>{G[g].sort((a,b)=>b[0]-a[0]);best[g]=G[g][0][0];G[g]=G[g].slice(0,allow?40:CAP[g]||5).map(x=>x[1])});
+ return{G,order:Object.keys(G).sort((a,b)=>best[b]-best[a]),toks}}
+function render(keep){
+ const{G,order,toks}=results(),list=document.getElementById("fm-cpl");if(!list)return;
+ const flat=[];let h="";
+ order.forEach(g=>{const meta=GRP[g==="recent"?"recent":g],items=G[g];
+  h+=`<div class="cp-gh" role="presentation">${E(meta[0])}<em>${E(meta[1])}</em><span>${items.length}</span></div>`;
+  items.forEach(it=>{const i=flat.length;flat.push(it);const gm=GRP[it.rg||it.g],c=it.tone==="danger"?"#FB7185":gm[3],tag=it.tag?`<span class="cp-pill" style="--c:${TONE[it.tag[1]]||TONE.idle}"><i></i>${E(it.tag[0])}</span>`:"";
+   h+=`<div class="cp-r" role="option" id="cpo-${i}" data-i="${i}" aria-selected="false"><span class="cp-ic" style="--c:${c}">${ic(it.ic||gm[2])}</span><div class="cp-tx"><div class="cp-t">${hl(it.t,toks)}</div><div class="cp-s">${hl(it.s,toks)}</div>${it.chips?`<div class="cp-ch">${it.chips.map((c,j)=>`<button type="button" data-i="${i}" data-c="${j}" tabindex="-1">${ic(c[1])}${E(c[0])}</button>`).join("")}</div>`:""}</div><div class="cp-mt">${tag}${it.meta?`<span>${E(it.meta)}</span>`:""}<span class="cp-go">${ic("cp_ret")}</span></div></div>`})});
+ if(!flat.length){const q=CP.q.trim();h=`<div class="cp-em"><b>${q?"No match for “"+E(q)+"”":"Nothing to show yet"}</b>${"কিছু পাওয়া যায়নি। প্রতিষ্ঠানের নাম, প্ল্যান, TrxID বা পেজের নাম লিখে দেখুন।"}<div><button type="button" data-cpq="@">@ Institutions</button><button type="button" data-cpq="#">#  Payments</button><button type="button" data-cpq=">">&gt; Actions</button><button type="button" data-cpq="/">/ Pages</button></div></div>`}
+ CP.shown=flat;CP.sel=Math.min(keep?CP.sel:0,Math.max(0,flat.length-1));list.innerHTML=h;paintSel(true);
+ const sr=document.getElementById("fm-cpsr");if(sr)sr.textContent=flat.length+" result"+(flat.length===1?"":"s");
+ const mode=(CP.q.trim()[0]||"");document.querySelectorAll("#fm-cp .cp-md button").forEach(b=>b.classList.toggle("on",b.dataset.cpq===(MODES[mode]?mode:"")))}
+function paintSel(top){const list=document.getElementById("fm-cpl"),inp=document.getElementById("fm-cpq");if(!list)return;
+ list.querySelectorAll(".cp-r.on").forEach(e=>{e.classList.remove("on");e.setAttribute("aria-selected","false")});
+ const e=document.getElementById("cpo-"+CP.sel);if(!e){if(inp)inp.removeAttribute("aria-activedescendant");return}
+ e.classList.add("on");e.setAttribute("aria-selected","true");if(inp)inp.setAttribute("aria-activedescendant",e.id);
+ if(top&&CP.sel===0)list.scrollTop=0;else e.scrollIntoView({block:"nearest"})}
+function move(d){const N=CP.shown.length;if(!N)return;CP.sel=(CP.sel+d+N)%N;paintSel()}
+function exec(it,ci){if(!it)return;pushRecent(it.k);const fn=ci!=null&&it.chips&&it.chips[ci]?it.chips[ci][2]:it.run;close();setTimeout(()=>{Promise.resolve().then(fn).catch(er=>{if(er&&er.status===401)return;note(er&&er.message||"Something went wrong")})},30)}
+/* ---------- open / close ---------- */
+function shell(){return`<div class="cp-bd" data-cp="close"></div><div class="cp-box" role="dialog" aria-modal="true" aria-label="Command palette"><div class="cp-in">${ic("search")}<input id="fm-cpq" type="text" role="combobox" aria-expanded="true" aria-controls="fm-cpl" aria-autocomplete="list" aria-label="Search institutions, payments, pages and actions" placeholder="Search or run a command · খুঁজুন…" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" enterkeyhint="go"><span class="cp-sp" id="fm-cpsp"></span><kbd>esc</kbd><button class="cp-x" type="button" data-cp="close" aria-label="Close">${ic("x")}</button></div><div class="cp-md" role="toolbar" aria-label="Narrow search"><button type="button" data-cpq=""><b>∗</b>All</button><button type="button" data-cpq=">"><b>&gt;</b>Actions</button><button type="button" data-cpq="@"><b>@</b>Institutions</button><button type="button" data-cpq="#"><b>#</b>Payments</button><button type="button" data-cpq="/"><b>/</b>Pages</button></div><div class="cp-list" id="fm-cpl" role="listbox" aria-label="Results"></div><div class="cp-ft"><span class="h"><kbd>↑</kbd><kbd>↓</kbd>move</span><span class="h"><kbd>↵</kbd>open</span><span class="h"><kbd>esc</kbd>close</span><span class="r">${MAC?"⌘":"Ctrl"} K anywhere</span></div><div class="cp-sr" id="fm-cpsr" aria-live="polite"></div></div>`}
+function spin(on){CP.load=Math.max(0,CP.load+(on?1:-1));const e=document.getElementById("fm-cpsp");if(e)e.classList.toggle("on",CP.load>0)}
+function warm(){
+ const jobs=[];
+ if(!FM.data.inst||FM.data.inst.err)jobs.push(["inst","/classphera/institutions"]);
+ if(!FM.data.led||FM.data.led.err)jobs.push(["led","/ledger"]);
+ jobs.forEach(j=>{spin(true);pull(j[0],j[1]).catch(()=>{}).finally(()=>{spin(false);if(CP.open){CP.items=build();render(true)}})})}
+function open(pre){
+ if(!FM.on||CP.open)return;try{closeDrawer()}catch{}
+ CP.open=true;CP.prev=document.activeElement;CP.q=typeof pre==="string"?pre:"";CP.sel=0;CP.items=build();
+ let r=document.getElementById("fm-cp");if(!r){r=document.createElement("div");r.id="fm-cp";document.body.appendChild(r)}
+ r.hidden=false;r.innerHTML=shell();document.body.classList.add("fm-cpo");
+ const i=document.getElementById("fm-cpq");i.value=CP.q;render();try{i.focus({preventScroll:true})}catch{}warm()}
+function close(){if(!CP.open)return;CP.open=false;const r=document.getElementById("fm-cp");if(r){r.hidden=true;r.innerHTML=""}document.body.classList.remove("fm-cpo");
+ const p=CP.prev;CP.prev=null;if(p&&p.focus&&document.contains(p)&&FM.on&&!MO.el)try{p.focus({preventScroll:true})}catch{}}
+/* ---------- events ---------- */
+const typing=t=>!!(t&&t.closest&&t.closest("input,textarea,select,[contenteditable='true']"));
+window.addEventListener("keydown",e=>{
+ if(!FM.on){if(CP.open)close();return}
+ const k=e.key;
+ if((e.ctrlKey||e.metaKey)&&!e.altKey&&!e.shiftKey&&lc(k)==="k"){e.preventDefault();e.stopPropagation();CP.open?close():open();return}
+ if(CP.open){
+  if(k==="Escape"){e.preventDefault();e.stopPropagation();close();return}
+  if(k==="Tab"){e.preventDefault();const i=document.getElementById("fm-cpq");if(i)i.focus();return}
+  return}
+ if(k==="/"&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!typing(e.target)&&!MO.el&&!e.isComposing){e.preventDefault();open()}
+},true);
+document.addEventListener("keydown",e=>{
+ if(!CP.open||e.target.id!=="fm-cpq"||e.isComposing)return;const k=e.key;
+ if(k==="ArrowDown"){e.preventDefault();move(1)}else if(k==="ArrowUp"){e.preventDefault();move(-1)}
+ else if(k==="PageDown"){e.preventDefault();move(5)}else if(k==="PageUp"){e.preventDefault();move(-5)}
+ else if(k==="Home"&&!e.target.value){e.preventDefault();CP.sel=0;paintSel()}else if(k==="End"&&!e.target.value){e.preventDefault();CP.sel=Math.max(0,CP.shown.length-1);paintSel()}
+ else if(k==="Enter"){e.preventDefault();exec(CP.shown[CP.sel])}
+ else if(k==="Backspace"&&!e.target.value&&MODES[CP.q]){/* nothing */}});
+document.addEventListener("input",e=>{if(!CP.open||e.target.id!=="fm-cpq")return;CP.q=e.target.value;render()});
+document.addEventListener("click",e=>{
+ const t=e.target;if(!t.closest)return;
+ const op=t.closest(".cp-open");if(op){e.preventDefault();open();return}
+ if(!CP.open)return;
+ const cl=t.closest("[data-cp=close]");if(cl){close();return}
+ const md=t.closest("[data-cpq]");if(md){const i=document.getElementById("fm-cpq");CP.q=md.dataset.cpq;i.value=CP.q;render();i.focus();return}
+ const row=t.closest(".cp-r");if(row){const b=t.closest("button[data-c]");exec(CP.shown[+row.dataset.i],b?+b.dataset.c:null)}});
+document.addEventListener("pointermove",e=>{if(!CP.open||e.pointerType!=="mouse")return;const r=e.target.closest&&e.target.closest(".cp-r");if(r&&+r.dataset.i!==CP.sel){CP.sel=+r.dataset.i;paintSel()}},{passive:true});
+/* top-bar button, added once the Founder shell exists */
+function addBtn(){const bar=document.querySelector("#fm-root .fm-top-r");if(!bar||bar.querySelector(".cp-open"))return;
+ const b=document.createElement("button");b.type="button";b.className="cp-open";b.setAttribute("aria-label","Search and commands ("+(MAC?"Command":"Control")+" K)");b.setAttribute("aria-haspopup","dialog");b.innerHTML=ic("search")+"<span>Search</span><kbd>"+(MAC?"⌘K":"Ctrl K")+"</kbd>";bar.insertBefore(b,bar.firstChild)}
+new MutationObserver(()=>{addBtn();if(!document.body.classList.contains("fm-on")&&CP.open)close()}).observe(document.body,{childList:true,attributes:true,attributeFilter:["class"]});
+addBtn();
+FM.__cp={open,close};
+})();
+
+/* ===================== REVENUE & MRR + RENEWAL RADAR (additive module) ===================== */
+(()=>{
+if(window.__qvRV)return;window.__qvRV=1;
+Object.assign(IC,{rv_bell:'<path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/>',rv_arrow:'<path d="M7 17 17 7"/><path d="M7 7h10v10"/>',rv_down:'<path d="m7 7 10 10"/><path d="M17 7v10H7"/>',rv_cal:'<rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/>',rv_send:'<path d="m22 2-7 20-4-9-9-4Z"/><path d="M22 2 11 13"/>'});
+const CS={BDT:"৳",USD:"$",EUR:"€",GBP:"£",INR:"₹"},cs=c=>CS[c]||(c+" ");
+const fN=v=>{v=+v||0;return Math.abs(v)>=1000?Math.round(v).toLocaleString("en-US"):(+v.toFixed(2)).toLocaleString("en-US")};
+const cN=v=>{v=+v||0;const a=Math.abs(v);return a>=1e6?(v/1e6).toFixed(a>=1e7?0:1).replace(/\.0$/,"")+"M":a>=1e3?(v/1e3).toFixed(a>=1e4?0:1).replace(/\.0$/,"")+"k":String(Math.round(v))};
+const mo=(m,sep)=>{const e=Object.entries(m||{}).filter(([,v])=>v);return e.length?e.map(([c,v])=>cs(c)+fN(v)).join(sep||" · "):"—"};
+const prim=(...maps)=>{const t={};maps.forEach(m=>Object.entries(m||{}).forEach(([c,v])=>t[c]=(t[c]||0)+(+v||0)));const k=Object.keys(t).sort((a,b)=>t[b]-t[a]);return k[0]||"USD"};
+const sym1=m=>{const e=Object.entries(m||{}).filter(([,v])=>v);return e.length===1?e[0]:null};
+const PC={Starter:"#7DD3FC",Institution:"#38BDF8",Campus:"#818CF8",Sovereign:"#C084FC","Institution Pro":"#FBBF24"},pc=p=>PC[p]||"#94A3B8";
+const MN=["Jan","Feb","Mar","Apr","May","Jun","Jul","Aug","Sep","Oct","Nov","Dec"],mlab=m=>MN[(+m.slice(5,7))-1]||m;
+const SRC={classphera:["ClasSphera gateway","#38BDF8"],manual:["Recorded by you","#FBBF24"],qvmpxt:["QVMPXT plans","#818CF8"]};
+const ago=t=>{const s=Math.max(0,Math.round((Date.now()-t)/1000));return s<60?"just now":s<3600?Math.round(s/60)+" min ago":Math.round(s/3600)+" h ago"};
+const css=`
+#fm-root .rv-hero{position:relative;overflow:hidden;display:grid;grid-template-columns:minmax(0,1.1fr) minmax(0,1fr);gap:22px;padding:26px;border-radius:24px;border:1px solid rgba(125,211,252,.22);background:radial-gradient(520px 260px at 0 0,rgba(56,189,248,.16),transparent 70%),radial-gradient(520px 300px at 100% 100%,rgba(99,102,241,.2),transparent 70%),linear-gradient(180deg,rgba(23,32,52,.7),rgba(11,17,30,.75));box-shadow:0 20px 60px -20px rgba(0,0,0,.7),inset 0 1px 0 rgba(255,255,255,.06)}
+#fm-root .rv-hero:before{content:"";position:absolute;inset:0 0 auto;height:1px;background:linear-gradient(90deg,transparent,#7DD3FC,#818CF8,transparent)}
+#fm-root .rv-lb{font-size:12px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:#7DD3FC;display:flex;gap:8px;align-items:center}
+#fm-root .rv-lb em{font-style:normal;letter-spacing:0;text-transform:none;font-weight:500;color:var(--fmu)}
+#fm-root .rv-big{font-size:clamp(34px,7vw,58px);font-weight:850;letter-spacing:-.03em;line-height:1.05;margin:8px 0 6px;font-variant-numeric:tabular-nums;background:linear-gradient(180deg,#fff,#BAE6FD 70%,#7DD3FC);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 0 22px rgba(56,189,248,.35));word-break:break-word}
+#fm-root .rv-sub{color:var(--fmu);font-size:13.5px}
+#fm-root .rv-row{display:flex;gap:22px;flex-wrap:wrap;margin-top:18px}
+#fm-root .rv-mini b{display:block;font-size:19px;font-weight:800;font-variant-numeric:tabular-nums}
+#fm-root .rv-mini span{font-size:12px;color:var(--fmu)}
+#fm-root .rv-spark{min-width:0;display:flex;flex-direction:column;justify-content:center}
+#fm-root .rv-spark svg{width:100%;height:auto;display:block;overflow:visible}
+#fm-root .rv-spark small{color:var(--fmu);font-size:12px;margin-top:8px}
+#fm-root .rv-card{padding:20px;border-radius:20px;min-width:0}
+#fm-root .rv-g{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
+#fm-root .rv-card h3{font-size:15px;font-weight:750;display:flex;gap:8px;align-items:center;margin-bottom:2px}
+#fm-root .rv-card h3 svg{color:#7DD3FC;width:17px;height:17px}
+#fm-root .rv-card .rv-note{font-size:12.5px;color:var(--fmu);margin-bottom:14px}
+#fm-root .rv-chart svg{width:100%;height:auto;display:block;overflow:visible}
+#fm-root .rv-bar{transform-box:fill-box;transform-origin:50% 100%;animation:rvGrow .8s cubic-bezier(.2,.8,.2,1) both}
+@keyframes rvGrow{from{transform:scaleY(0);opacity:.2}to{transform:none;opacity:1}}
+@keyframes rvFade{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+#fm-root .rv-leg{display:flex;gap:14px;flex-wrap:wrap;margin-top:12px;font-size:12px;color:var(--fmu)}
+#fm-root .rv-leg i{display:inline-block;width:9px;height:9px;border-radius:3px;margin-inline-end:6px;vertical-align:-1px}
+#fm-root .rv-pl{display:grid;gap:12px}
+#fm-root .rv-pr{display:grid;grid-template-columns:1fr auto;gap:4px 10px;align-items:center;font-size:13.5px}
+#fm-root .rv-pr b{font-weight:700}#fm-root .rv-pr span{color:var(--fmu);font-size:12.5px;text-align:end}
+#fm-root .rv-track{grid-column:1/-1;height:8px;border-radius:99px;background:rgba(255,255,255,.06);overflow:hidden}
+#fm-root .rv-fill{height:100%;border-radius:99px;transform-origin:left;animation:rvW .9s cubic-bezier(.2,.8,.2,1) both;box-shadow:0 0 14px -2px var(--c)}
+@keyframes rvW{from{transform:scaleX(0)}to{transform:none}}
+#fm-root .rv-donut{display:grid;grid-template-columns:150px 1fr;gap:16px;align-items:center}
+#fm-root .rv-donut svg{width:150px;height:150px;transform:rotate(-90deg)}
+#fm-root .rv-dl{display:grid;gap:7px;font-size:13px}
+#fm-root .rv-dl div{display:flex;align-items:center;gap:8px}#fm-root .rv-dl i{width:10px;height:10px;border-radius:3px;flex:none}#fm-root .rv-dl span{margin-inline-start:auto;color:var(--fmu);font-variant-numeric:tabular-nums}
+#fm-root .rv-top{display:grid;gap:8px}
+#fm-root .rv-top div{display:grid;grid-template-columns:26px 1fr auto;gap:10px;align-items:center;padding:9px 11px;border-radius:13px;background:rgba(255,255,255,.03);border:1px solid var(--fbd)}
+#fm-root .rv-top em{font-style:normal;font-weight:800;color:#7DD3FC;font-size:13px;text-align:center}
+#fm-root .rv-top b{font-size:13.5px;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#fm-root .rv-top small{color:var(--fmu);font-size:12px}
+#fm-root .rv-top strong{font-variant-numeric:tabular-nums;font-size:14px}
+#fm-root .rv-delta{display:inline-flex;align-items:center;gap:4px;font-weight:700}
+#fm-root .rv-delta svg{width:13px;height:13px}
+#fm-root .rv-up{color:#6EE7B7}#fm-root .rv-dn{color:#FDA4AF}
+#fm-root .rv-foot{margin-top:18px;font-size:12px;color:var(--fmu);display:flex;gap:8px;align-items:flex-start}
+#fm-root .rv-foot svg{width:15px;height:15px;flex:none;margin-top:1px;color:#7DD3FC}
+#fm-root .rv-empty{padding:26px 10px;text-align:center;color:var(--fmu);font-size:13.5px}
+/* renewal radar */
+#fm-root .rn-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:12px}
+#fm-root .rn-tile{position:relative;text-align:start;cursor:pointer;padding:16px 16px 14px;border-radius:18px;border:1px solid color-mix(in srgb,var(--c) 28%,transparent);background:linear-gradient(160deg,color-mix(in srgb,var(--c) 13%,transparent),rgba(255,255,255,.02));color:var(--ftx);font:inherit;transition:transform .18s,border-color .18s,box-shadow .18s;overflow:hidden;min-height:112px}
+#fm-root .rn-tile:hover{transform:translateY(-3px);border-color:color-mix(in srgb,var(--c) 70%,transparent);box-shadow:0 10px 30px -12px var(--c)}
+#fm-root .rn-tile.on{border-color:var(--c);box-shadow:0 0 0 1px var(--c) inset,0 10px 30px -12px var(--c)}
+#fm-root .rn-tile .l{font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--c);display:flex;justify-content:space-between;align-items:center}
+#fm-root .rn-tile .l svg{width:16px;height:16px}
+#fm-root .rn-tile .n{font-size:34px;font-weight:850;letter-spacing:-.02em;margin-top:6px;font-variant-numeric:tabular-nums;line-height:1}
+#fm-root .rn-tile .s{font-size:12.5px;color:var(--fmu);margin-top:6px}
+#fm-root .rn-tile .s b{color:var(--ftx)}
+#fm-root .rn-tl{display:grid;grid-template-columns:repeat(31,minmax(0,1fr));gap:4px;margin-top:8px}
+#fm-root .rn-cell{position:relative;aspect-ratio:1/1.35;border-radius:7px;background:rgba(255,255,255,.04);border:1px solid var(--fbd);display:grid;place-items:center;font-size:10.5px;font-weight:800;color:transparent;cursor:default;min-height:30px}
+#fm-root .rn-cell.h{background:color-mix(in srgb,var(--c) calc(var(--a)*1%),rgba(255,255,255,.04));border-color:color-mix(in srgb,var(--c) 60%,transparent);color:#fff;cursor:pointer}
+#fm-root .rn-cell.t{outline:2px solid #7DD3FC;outline-offset:1px}
+#fm-root .rn-ax{display:flex;justify-content:space-between;font-size:11px;color:var(--fmu);margin-top:6px}
+#fm-root .rn-chips{display:flex;gap:8px;flex-wrap:wrap;margin:18px 0 12px}
+#fm-root .rn-chips button{display:inline-flex;align-items:center;gap:7px;padding:7px 13px;border-radius:99px;border:1px solid var(--fbd);background:rgba(255,255,255,.04);color:var(--fmu);font:inherit;font-size:13px;font-weight:650;cursor:pointer;min-height:36px;transition:all .15s}
+#fm-root .rn-chips button b{font-size:11.5px;padding:1px 7px;border-radius:99px;background:rgba(255,255,255,.08);color:var(--ftx)}
+#fm-root .rn-chips button:hover{color:var(--ftx);border-color:rgba(125,211,252,.4)}
+#fm-root .rn-chips button.on{color:#fff;background:rgba(56,189,248,.16);border-color:rgba(125,211,252,.55)}
+#fm-root .rn-list{display:grid;gap:10px}
+#fm-root .rn-it{position:relative;display:grid;grid-template-columns:1fr auto;gap:10px 16px;align-items:center;padding:14px 16px 14px 20px;border-radius:18px;overflow:hidden;animation:rvFade .35s ease both}
+#fm-root .rn-it:before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c);box-shadow:0 0 18px var(--c)}
+#fm-root .rn-nm{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#fm-root .rn-nm b{font-size:15.5px;font-weight:750}
+#fm-root .rn-pl{font-size:11.5px;font-weight:800;padding:2px 9px;border-radius:99px;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);border:1px solid color-mix(in srgb,var(--c) 32%,transparent)}
+#fm-root .rn-wh{font-size:13px;color:var(--fmu);margin-top:5px;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#fm-root .rn-wh strong{color:var(--c);font-weight:800}
+#fm-root .rn-est{font-size:11px;font-weight:700;padding:1px 7px;border-radius:99px;border:1px dashed rgba(148,163,184,.5);color:#94A3B8}
+#fm-root .rn-vl{text-align:end;font-variant-numeric:tabular-nums}
+#fm-root .rn-vl b{font-size:18px;font-weight:800;display:block}
+#fm-root .rn-vl small{color:var(--fmu);font-size:12px}
+#fm-root .rn-ac{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap}
+.rn-pv{padding:12px 14px;border-radius:14px;background:rgba(255,255,255,.04);border:1px solid rgba(255,255,255,.1);font-size:13px;color:#94A3B8;margin-top:12px;white-space:pre-wrap;max-height:150px;overflow:auto}
+.rn-seg{display:flex;gap:6px;margin:4px 0 12px;flex-wrap:wrap}
+.rn-seg button{padding:6px 13px;border-radius:99px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:#94A3B8;font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;min-height:34px}
+.rn-seg button.on{color:#fff;background:rgba(56,189,248,.18);border-color:rgba(125,211,252,.6)}
+@media (max-width:820px){#fm-root .rv-g{grid-template-columns:minmax(0,1fr)}#fm-root .rn-tiles{grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}#fm-root .rn-tile{padding:13px;min-height:98px}#fm-root .rn-tile .n{font-size:28px}#fm-root .rn-tile .l{font-size:11px}#fm-root .rv-hero{grid-template-columns:1fr;padding:20px}#fm-root .rv-donut{grid-template-columns:1fr;justify-items:center}#fm-root .rn-it{grid-template-columns:1fr}#fm-root .rn-vl{text-align:start}#fm-root .rn-tl{gap:3px}#fm-root .rn-cell{font-size:0;min-height:26px}}
+@media (max-width:640px){.fm-top-in{gap:8px}.fm-badge{min-width:0;flex:1 1 auto}.fm-badge>div:last-child{min-width:0}.fm-badge b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.fm-badge small{display:none}.fm-sess:empty{display:none}}
+@media (prefers-reduced-motion:reduce){#fm-root .rv-bar,#fm-root .rv-fill,#fm-root .rn-it{animation:none}}
+`;
+const st=document.createElement("style");st.id="fm-rv-css";st.textContent=css;document.head.appendChild(st);
+
+/* ---------- page order: right after the Ledger ---------- */
+const at=VIEWS.findIndex(v=>v[0]==="ledger");
+VIEWS.splice(at<0?VIEWS.length:at+1,0,["revenue","trend","Revenue & MRR","আয়, MRR ও প্রবৃদ্ধি"],["renew","rv_bell","Renewal Radar","মেয়াদ ও নবায়ন রাডার"]);
+
+/* ================= Revenue & MRR ================= */
+function spark(tr,c){
+ const cands=[c,...[...new Set((tr||[]).flatMap(t=>Object.keys(t.mrr||{})))].filter(x=>x!==c)],cc=cands.find(k=>(tr||[]).some(t=>+((t.mrr||{})[k])>0))||c;c=cc;
+ const pts=(tr||[]).map(t=>({d:t.day,v:+((t.mrr||{})[c])||0}));
+ if(pts.length<2)return`<div class="rv-empty" style="padding:30px 0">The MRR trend line draws itself, one point a day. Come back tomorrow.<br><span style="opacity:.7">ট্রেন্ড লাইন প্রতিদিন একটি করে বিন্দু যোগ করে গড়ে ওঠে।</span></div>`;
+ const W=420,H=120,P=6,mx=Math.max(...pts.map(p=>p.v)),mn=Math.min(...pts.map(p=>p.v)),rg=(mx-mn)||1,X=i=>P+i*(W-2*P)/(pts.length-1),Y=v=>H-P-(v-mn)/rg*(H-2*P-10)-5;
+ const d=pts.map((p,i)=>(i?"L":"M")+X(i).toFixed(1)+" "+Y(p.v).toFixed(1)).join(" "),last=pts[pts.length-1];
+ return`<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="MRR trend, ${pts.length} days"><defs><linearGradient id="rvg" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#38BDF8" stop-opacity=".35"/><stop offset="1" stop-color="#38BDF8" stop-opacity="0"/></linearGradient></defs><path d="${d} L${X(pts.length-1)} ${H} L${X(0)} ${H}Z" fill="url(#rvg)"/><path d="${d}" fill="none" stroke="#7DD3FC" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" style="filter:drop-shadow(0 0 6px rgba(56,189,248,.8))"/><circle cx="${X(pts.length-1)}" cy="${Y(last.v)}" r="4.5" fill="#fff" stroke="#38BDF8" stroke-width="2"/></svg><small>MRR in ${E(cs(c))}, last ${pts.length} days · ${E(pts[0].d)} → ${E(last.d)}</small>`}
+function cashChart(R){
+ const c=prim(R.thisMonth,R.lastMonth,...R.monthly.map(m=>m.cash)),W=600,H=230,L=8,B=28,T=22,bw=54,gap=(W-2*L-bw*R.monthly.length)/(R.monthly.length-1||1);
+ const tot=R.monthly.map(m=>(m.cash||{})[c]||0),mx=Math.max(1,...tot),ys=v=>v/mx*(H-B-T);
+ let g="";R.monthly.forEach((m,i)=>{const x=L+i*(bw+gap);let y=H-B;
+  Object.keys(SRC).forEach(k=>{const v=((m.src||{})[k]||{})[c]||0;if(!v)return;const h=Math.max(2,ys(v));y-=h;g+=`<rect class="rv-bar" x="${x}" y="${y}" width="${bw}" height="${h}" rx="6" fill="${SRC[k][1]}" style="animation-delay:${i*70}ms"><title>${E(mlab(m.m)+" · "+SRC[k][0]+": "+cs(c)+fN(v))}</title></rect>`});
+  g+=`<text x="${x+bw/2}" y="${H-10}" text-anchor="middle" fill="#94A3B8" font-size="12" font-weight="600">${mlab(m.m)}</text>`+(tot[i]?`<text x="${x+bw/2}" y="${y-7}" text-anchor="middle" fill="#E8EDF5" font-size="12" font-weight="700">${cs(c)}${cN(tot[i])}</text>`:"")});
+ const used=Object.keys(SRC).filter(k=>R.monthly.some(m=>((m.src||{})[k]||{})[c]));
+ const oth=[...new Set(R.monthly.flatMap(m=>Object.keys(m.cash||{})))].filter(x=>x!==c);
+ return`<div class="rv-chart"><svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Cash received per month in ${E(c)}"><line x1="0" x2="${W}" y1="${H-B}" y2="${H-B}" stroke="rgba(255,255,255,.1)"/>${g}</svg></div><div class="rv-leg">${used.map(k=>`<span><i style="background:${SRC[k][1]}"></i>${SRC[k][0]}</span>`).join("")}${oth.length?`<span>Also received in ${oth.map(E).join(", ")}: see the totals above</span>`:""}</div>`}
+function planBars(R){
+ if(!R.byPlan.length)return`<div class="rv-empty">No paying institutions yet.<br>এখনও কোনো পেইড প্রতিষ্ঠান নেই।</div>`;
+ const mx=Math.max(...R.byPlan.map(p=>p.count));
+ return`<div class="rv-pl">${R.byPlan.map((p,i)=>`<div class="rv-pr" style="--c:${pc(p.plan)}"><b>${E(p.plan)}</b><span>${p.count} · ${mo(p.mrr)}/mo</span><div class="rv-track"><div class="rv-fill" style="width:${p.count/mx*100}%;background:linear-gradient(90deg,${pc(p.plan)},color-mix(in srgb,${pc(p.plan)} 55%,#fff));animation-delay:${i*90}ms"></div></div></div>`).join("")}</div>`}
+function donut(R){
+ const tot=R.byPlan.reduce((a,p)=>a+p.count,0);if(!tot)return`<div class="rv-empty">No data yet.</div>`;
+ let off=0;const seg=R.byPlan.map(p=>{const v=p.count/tot*100,s=`<circle cx="21" cy="21" r="15.9155" fill="none" stroke="${pc(p.plan)}" stroke-width="5.2" stroke-dasharray="${Math.max(0,v-1.2).toFixed(2)} ${(100-Math.max(0,v-1.2)).toFixed(2)}" stroke-dashoffset="${(-off).toFixed(2)}" stroke-linecap="round"/>`;off+=v;return s}).join("");
+ return`<div class="rv-donut"><div style="position:relative"><svg viewBox="0 0 42 42" role="img" aria-label="Plan mix">${seg}</svg><div style="position:absolute;inset:0;display:grid;place-items:center;text-align:center"><div><b style="font-size:28px;font-weight:850">${tot}</b><div style="font-size:11px;color:var(--fmu)">paying</div></div></div></div><div class="rv-dl">${R.byPlan.map(p=>`<div><i style="background:${pc(p.plan)}"></i>${E(p.plan)}<span>${p.count} · ${Math.round(p.count/tot*100)}%</span></div>`).join("")}</div></div>`}
+function methodsBar(R){
+ const ms=Object.entries(R.methods||{}),c=prim(...ms.map(x=>x[1]));
+ const L=ms.map(([k,m])=>[k,m[c]||0]).filter(x=>x[1]>0).sort((a,b)=>b[1]-a[1]);
+ if(!L.length)return`<div class="rv-empty">No received payments yet.<br>এখনও কোনো পেমেন্ট আসেনি।</div>`;
+ const t=L.reduce((a,x)=>a+x[1],0),col=["#38BDF8","#FBBF24","#818CF8","#34D399","#C084FC","#FB7185","#94A3B8"];
+ return`<div style="display:flex;height:14px;border-radius:99px;overflow:hidden;gap:2px">${L.map((x,i)=>`<div title="${E(x[0])}" style="flex:${x[1]};background:${col[i%7]}"></div>`).join("")}</div><div class="rv-dl" style="margin-top:14px">${L.map((x,i)=>`<div><i style="background:${col[i%7]}"></i>${E(x[0])}<span>${cs(c)}${fN(x[1])} · ${Math.round(x[1]/t*100)}%</span></div>`).join("")}</div>`}
+function delta(a,b,c){const x=(a||{})[c]||0,y=(b||{})[c]||0;if(!y&&!x)return"";if(!y)return`<span class="rv-delta rv-up">${ic("rv_arrow")}new</span>`;const p=Math.round((x-y)/y*100);return`<span class="rv-delta ${p>=0?"rv-up":"rv-dn"}">${ic(p>=0?"rv_arrow":"rv_down")}${p>=0?"+":""}${p}% vs last month</span>`}
+function revHTML(R){
+ const c=prim(R.mrr,R.thisMonth),top=R.top||[];
+ const acts=`<button class="fm-btn sm" type="button" data-fm="rv_refresh">${ic("refresh")}Refresh</button><button class="fm-btn sm" type="button" data-fm="rv_go_renew">${ic("rv_bell")}Renewal Radar</button>`;
+ const hero=`<div class="rv-hero"><div><div class="rv-lb">${ic("trend")}Monthly recurring revenue<em>মাসিক নিয়মিত আয়</em></div><div class="rv-big">${mo(R.mrr)}</div><div class="rv-sub">ARR ≈ <b style="color:var(--ftx)">${mo(R.arr)}</b> · annual run rate · বার্ষিক হিসাব</div><div class="rv-row"><div class="rv-mini"><b>${R.paying}</b><span>Paying institutions</span></div><div class="rv-mini"><b>${mo(R.arpa)}</b><span>Average per institution</span></div><div class="rv-mini"><b>${mo(R.renewing.value)}</b><span>Renewing in 30 days (${R.renewing.count})</span></div></div></div><div class="rv-spark">${spark(R.trend,c)}</div></div>`;
+ const k=`<div class="fm-grid" style="margin-top:14px">`+
+  kpi("#34D399","wallet","Cash this month","এই মাসে প্রাপ্ত",mo(R.thisMonth),delta(R.thisMonth,R.lastMonth,c)||"Money actually received")+
+  kpi("#FB7185","warn","Outstanding dues","বকেয়া",mo(R.dues),R.overdue?`<b style="color:#FDA4AF">${R.overdue} overdue</b>`:"Nothing overdue")+
+  kpi("#FBBF24","rv_cal","Renewing in 30 days","৩০ দিনে নবায়ন",String(R.renewing.count),mo(R.renewing.value)+" to collect")+
+  kpi("#F472B6","rv_down","Lapsed in 30 days","৩০ দিনে মেয়াদোত্তীর্ণ",String(R.lapsed.count),R.lapsed.count?mo(R.lapsed.value)+"/mo at risk":"No plan lapsed")+`</div>`;
+ const grid=`<div class="rv-g" style="margin-top:14px"><div class="fm-glass rv-card"><h3>${ic("receipt")}Cash received, last 6 months</h3><div class="rv-note">Real money in, by source · প্রকৃত প্রাপ্তি</div>${cashChart(R)}</div><div class="fm-glass rv-card"><h3>${ic("layers")}MRR by plan</h3><div class="rv-note">Institutions and monthly value per plan</div>${planBars(R)}</div><div class="fm-glass rv-card"><h3>${ic("users")}Plan mix</h3><div class="rv-note">Share of paying institutions</div>${donut(R)}</div><div class="fm-glass rv-card"><h3>${ic("wallet")}Payment methods</h3><div class="rv-note">All received payments we know of, in ${E(cs(prim(...Object.values(R.methods||{}))))}</div>${methodsBar(R)}</div></div>`;
+ const tp=`<div class="fm-glass rv-card" style="margin-top:14px"><h3>${ic("crown")}Biggest institutions</h3><div class="rv-note">Highest monthly value</div>${top.length?`<div class="rv-top">${top.map((x,i)=>`<div><em>${i+1}</em><span><b>${E(x.name)}</b><small>${E(x.plan)} · ${x.cycle==="annual"?"annual, shown per month":"monthly"}</small></span><strong>${cs(x.cur)}${fN(x.month)}</strong></div>`).join("")}</div>`:`<div class="rv-empty">Nothing to rank yet.</div>`}</div>`;
+ const foot=`<div class="rv-foot">${ic("eye")}<span>MRR counts active, paying institutions only (free VIP, suspended and expired plans are left out), from each one’s last real payment; annual plans are divided by 12.${R.unpriced?` <b>${R.unpriced}</b> paid institution${R.unpriced>1?"s have":" has"} no price yet and ${R.unpriced>1?"are":"is"} not counted.`:""} Updated ${ago(R.asOf)}.</span></div>`;
+ return head("Revenue & MRR","আয় ও প্রবৃদ্ধি","Recurring revenue, real cash and where it comes from",acts)+hero+k+grid+tp+foot}
+/* ================= Renewal Radar ================= */
+const RN={f:"all"},needs=x=>x.kind==="lapsed"||(x.kind==="plan"&&x.days<=3&&x.status==="active");
+const urg=x=>x.kind==="vip"?["#C084FC","VIP ends"]:(x.kind==="lapsed"||x.days<0)?["#FB7185","Expired"]:x.days<=3?["#FBBF24","Urgent"]:x.days<=7?["#38BDF8","This week"]:["#818CF8","Upcoming"];
+const when=x=>{const d=x.days;return d===0?"today · আজ":d===1?"tomorrow · আগামীকাল":d>1?"in "+d+" days":d===-1?"yesterday":Math.abs(d)+" days ago"};
+const FILT={all:["All","সব",x=>true],exp:["Expired","মেয়াদোত্তীর্ণ",x=>x.kind==="lapsed"||(x.kind==="plan"&&x.days<0)],d3:["Within 3 days","৩ দিন",x=>x.kind==="plan"&&x.days>=0&&x.days<=3],d7:["Within 7 days","৭ দিন",x=>x.kind==="plan"&&x.days>=0&&x.days<=7],d30:["Within 30 days","৩০ দিন",x=>x.kind==="plan"&&x.days>=0&&x.days<=30],vip:["VIP ending","ভিআইপি",x=>x.kind==="vip"],est:["Unverified","অনিশ্চিত",x=>x.est]};
+function tile(key,c,icn,label,b,sub){const on=RN.f===key;return`<button type="button" class="rn-tile${on?" on":""}" style="--c:${c}" data-fm="rn_f" data-k="${key}" aria-pressed="${on}"><div class="l"><span>${label}</span>${ic(icn)}</div><div class="n">${b.count}</div><div class="s">${b.count&&Object.keys(b.value).length?`<b>${mo(b.value)}</b>/mo ${sub}`:sub}</div></button>`}
+function timeline(D){
+ const mx=Math.max(1,...D.timeline);
+ return`<div class="rn-tl" role="img" aria-label="Renewals over the next 30 days">${D.timeline.map((v,i)=>`<div class="rn-cell${v?" h":""}${i===0?" t":""}" style="--c:#FBBF24;--a:${v?35+v/mx*55:0}" title="${i===0?"Today":"In "+i+" day"+(i>1?"s":"")}: ${v} renewal${v===1?"":"s"}">${v||""}</div>`).join("")}</div><div class="rn-ax"><span>Today</span><span>+7</span><span>+14</span><span>+21</span><span>+30 days</span></div>`}
+function card(x,i){
+ const[c,lab]=urg(x),date=x.until?dt(x.until):"—",pill=x.status!=="active"?pill_(x.status):"";
+ const val=x.kind==="vip"?`<b>Free VIP</b><small>access ends</small>`:`<b>${cs(x.cur)}${fN(x.cycle==="annual"?x.renew:x.month)}</b><small>${x.cycle==="annual"?"per year":"per month"}${x.basis==="list"?" · list price":""}</small>`;
+ return`<div class="rn-it fm-glass" style="--c:${c};animation-delay:${Math.min(i,12)*30}ms"><div><div class="rn-nm"><b>${E(x.name)}</b><span class="rn-pl">${E(x.plan||"—")}</span>${pill}</div><div class="rn-wh"><strong>${lab}</strong><span>${x.kind==="lapsed"||x.days<0?"ended":"ends"} ${E(date)} · ${when(x)}</span>${x.est?`<span class="rn-est" title="This end date is estimated from the purchase date">estimated</span>`:""}${n(x.due)>0?`<span class="fm-pill bad">Due ${mny(x.due,x.dueCur||"BDT")}</span>`:""}</div></div><div class="rn-vl">${val}</div><div class="rn-ac"><button class="fm-btn sm gold" type="button" data-fm="rn_remind" data-id="${E(x.id)}">${ic("rv_send")}Send reminder</button>${n(x.due)>0?`<button class="fm-btn sm" type="button" data-fm="org_paid" data-id="${E(x.id)}">${ic("check")}Mark paid</button>`:""}<button class="fm-btn sm" type="button" data-fm="org_cmd" data-id="${E(x.id)}">${ic("layout")}Open control</button></div></div>`}
+const pill_=s=>{const o=OST[String(s).toLowerCase()]||["idle",s];return pill(o[0],o[1])};
+function renHTML(D){
+ const B=D.buckets,all=D.items,list=all.filter(FILT[RN.f][2]);
+ const chips=Object.entries(FILT).map(([k,v])=>{const cnt=all.filter(v[2]).length;if(!cnt&&k!=="all"&&k!=="exp")return"";return`<button type="button" class="${RN.f===k?"on":""}" data-fm="rn_f" data-k="${k}">${v[0]}<b>${cnt}</b></button>`}).join("");
+ const urgent=all.filter(needs).length;
+ const acts=`<button class="fm-btn sm gold" type="button" data-fm="rn_bulk"${urgent?"":" disabled"}>${ic("rv_send")}Remind urgent (${urgent})</button><button class="fm-btn sm" type="button" data-fm="rn_refresh">${ic("refresh")}Refresh</button>`;
+ const body=list.length?`<div class="rn-list">${list.map(card).join("")}</div>`:`<div class="fm-glass rv-empty" style="border-radius:20px;padding:44px 16px"><b style="display:block;color:var(--ftx);font-size:16px;margin-bottom:4px">${all.length?"Nothing in this filter":"All quiet. No plan ends soon."}</b>${all.length?"Choose another filter above.":"কোনো প্ল্যানের মেয়াদ শেষ হওয়ার কাছাকাছি নয়।"}</div>`;
+ return head("Renewal Radar","মেয়াদ ও নবায়ন রাডার","Know who is about to lapse, then act before they do",acts)+
+  `<div class="rn-tiles">${tile("exp","#FB7185","warn","Expired",B.expired,"already lapsed")}${tile("d3","#FBBF24","clock","Within 3 days",B.d3,"act now")}${tile("d7","#38BDF8","rv_cal","4 to 7 days",B.d7,"this week")}${tile("d30","#818CF8","trend","8 to 30 days",B.d30,"this month")}</div>`+
+  `<div class="fm-glass rv-card" style="margin-top:14px"><h3>${ic("rv_cal")}Next 30 days</h3><div class="rv-note">Each box is a day; brighter means more plans ending</div>${timeline(D)}</div><div class="rn-chips" role="toolbar" aria-label="Filter renewals">${chips}</div>${body}<div class="rv-foot">${ic("eye")}<span>End dates come from the project’s last verified payment. <b>Estimated</b> dates come from a purchase you typed in by hand. Updated ${ago(D.asOf)}.</span></div>`}
+/* ---------- reminder messages ---------- */
+function tpl(x,lang){
+ const date=x.until?dt(x.until):"",lapsed=x.kind==="lapsed"||x.days<0,vip=x.kind==="vip",d=Math.abs(x.days);
+ const bn=vip?`আপনাদের ফ্রি ভিআইপি সুবিধা ${date} তারিখে শেষ হবে (${when(x)})। এরপর সব ফিচার চালু রাখতে একটি পেইড প্ল্যান বেছে নিন।`
+  :lapsed?`আপনাদের ${x.plan} প্ল্যানের মেয়াদ ${date} তারিখে শেষ হয়ে গেছে। সব ফিচার ফিরে পেতে অনুগ্রহ করে নবায়ন করুন।`
+  :`আপনাদের ${x.plan} প্ল্যানের মেয়াদ ${date} তারিখে শেষ হবে (${x.days===0?"আজ":x.days+" দিন বাকি"})। সেবা নিরবচ্ছিন্ন রাখতে অনুগ্রহ করে সময়মতো নবায়ন করুন।`;
+ const en=vip?`Your free VIP access ends on ${date} (${when(x)}). Choose a paid plan to keep every feature running.`
+  :lapsed?`Your ${x.plan} plan ended on ${date}. Please renew to restore every feature.`
+  :`Your ${x.plan} plan ends on ${date} (${x.days===0?"today":x.days+" day"+(x.days>1?"s":"")+" left"}). Please renew on time to keep service uninterrupted.`;
+ return lang==="bn"?bn:lang==="en"?en:bn+"\n\n"+en}
+const ttl=x=>x.kind==="vip"?"Your VIP access is ending · ভিআইপি সুবিধা শেষ হচ্ছে":x.kind==="lapsed"||x.days<0?"Plan expired · প্ল্যানের মেয়াদ শেষ":"Plan renewal reminder · প্ল্যান নবায়নের অনুরোধ";
+function remindForm(x){
+ return`<h2>Send reminder</h2><p class="fm-sub">${E(x.name)} · ${E(x.plan)} · ${x.kind==="lapsed"||x.days<0?"ended":"ends"} ${E(dt(x.until))}</p><form data-fm-form="rn" novalidate><div class="rn-seg" role="group" aria-label="Language">${[["both","বাংলা + English"],["bn","বাংলা"],["en","English"]].map((l,i)=>`<button type="button" class="${i?"":"on"}" data-fm="rn_lang" data-l="${l[0]}">${l[1]}</button>`).join("")}</div><label class="fm-lb" for="fm-rt">Title<em>শিরোনাম</em></label><input class="fm-in" id="fm-rt" maxlength="120" value="${E(ttl(x))}"><label class="fm-lb" for="fm-rb" style="margin-top:12px">Message<em>বার্তা</em></label><textarea class="fm-in" id="fm-rb" rows="7" maxlength="2000">${E(tpl(x,"both"))}</textarea><label class="fm-sw" style="margin-top:14px;display:flex;gap:10px;align-items:center;cursor:pointer"><input type="checkbox" id="fm-re" checked style="width:18px;height:18px"><span>Also send by email, if the institution has an email<br><span class="fm-bn" style="font-size:12px">ইমেইল থাকলে ইমেইলেও পাঠান</span></span></label><div class="fm-mf"><button class="fm-btn" type="button" data-fm="mclose">Cancel</button><button class="fm-btn gold" type="submit">${ic("rv_send")}Send now</button></div></form>${xBtn()}`}
+function bulkForm(L){
+ return`<h2>Remind ${L.length} institution${L.length>1?"s":""}</h2><p class="fm-sub">One reminder each, in Bangla and English, as an official Payment Reminder.</p><div class="rn-pv" style="max-height:190px">${L.map(x=>"• "+E(x.name)+" · "+E(x.plan)+" · "+(x.kind==="lapsed"||x.days<0?"expired":when(x))).join("\n")}</div><form data-fm-form="rnbulk" novalidate><div class="fm-mf"><button class="fm-btn" type="button" data-fm="mclose">Cancel</button><button class="fm-btn gold" type="submit">${ic("rv_send")}Send ${L.length}</button></div></form>${xBtn()}`}
+const send=(x,title,body,email)=>api("/messages",{m:"POST",b:{project:x.project,kind:"payment",target:x.externalId||x.id,title,body,email:!!email}});
+const rnItems=()=>(FM.data.ren&&FM.data.ren.v&&FM.data.ren.v.items)||[];
+const rnItem=id=>rnItems().find(x=>x.id===id);
+/* ---------- loaders, actions, forms ---------- */
+async function revLoad(q,f){const R=await pull("rev","/revenue",f);if(q!==FM.seq)return;out(revHTML(R))}
+async function renLoad(q,f){const[r,i]=await Promise.allSettled([pull("ren","/renewals",f),pull("inst","/classphera/institutions",f)]);if(q!==FM.seq)return;if(r.status==="rejected")throw r.reason;out(renHTML(r.value))}
+Object.assign(VIEW,{async revenue(q,f){await revLoad(q,f)},async renew(q,f){await renLoad(q,f)}});
+const redraw=()=>{if(FM.view==="renew"&&FM.data.ren&&FM.data.ren.v)out(renHTML(FM.data.ren.v))};
+Object.assign(ACT,{
+ rv_refresh:()=>setView("revenue",true),rn_refresh:()=>setView("renew",true),rv_go_renew:()=>setView("renew"),
+ rn_f:b=>{RN.f=b.dataset.k;redraw()},
+ rn_remind:b=>{const x=rnItem(b.dataset.id);if(!x)return note("Refresh the radar and try again");MO.open(remindForm(x),{label:"Send reminder"});FM.rn=x.id;FM.rnl="both"},
+ rn_lang:b=>{const x=rnItem(FM.rn);if(!x)return;FM.rnl=b.dataset.l;document.querySelectorAll(".rn-seg button").forEach(e=>e.classList.toggle("on",e===b));const t=document.getElementById("fm-rb");if(t)t.value=tpl(x,b.dataset.l)},
+ rn_bulk:()=>{const L=rnItems().filter(needs).slice(0,40);if(!L.length)return note("Nobody needs a reminder right now");MO.open(bulkForm(L),{label:"Send reminders"});FM.rnb=L.map(x=>x.id)}
+});
+Object.assign(FORMS,{
+ rn:f=>busy($("button[type=submit]",f),async()=>{const x=rnItem(FM.rn);if(!x)throw Error("Institution not found");const t=$("#fm-rt").value.trim(),b=$("#fm-rb").value.trim();if(!t||!b)throw Error("Write a title and a message");const r=await send(x,t,b,$("#fm-re").checked);FM.data.msgs=null;MO.close();note("Reminder sent to "+x.name+(r.emailed?" · emailed":""))}),
+ rnbulk:f=>busy($("button[type=submit]",f),async()=>{const L=(FM.rnb||[]).map(rnItem).filter(Boolean);let ok=0,bad=0,mail=0;for(const x of L){try{const r=await send(x,ttl(x),tpl(x,"both"),true);ok++;mail+=r.emailed||0}catch(e){if(e&&e.status===401)return;bad++}}FM.data.msgs=null;MO.close();note(ok+" reminder"+(ok===1?"":"s")+" sent"+(mail?" · "+mail+" email(s)":"")+(bad?" · "+bad+" failed":""))})
+});
+FM.__rv={tpl};
+})();
+
+
 
 const gateHTML=()=>`<div class="fm-gate"><button type="button" data-fm-open="1" aria-label="Founder access">${ic("fp")}</button></div>`;
 loadS();

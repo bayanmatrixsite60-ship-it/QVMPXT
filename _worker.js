@@ -2253,6 +2253,8 @@ async function founderApi(req, env, ctx, url) {
     await fdAudit(env, req, b.all ? 'auth.logout_all' : 'auth.logout'); return json({ ok: true });
   }
   { const cmd = await fdCommand(env, req, ctx, url, key, m, path, b); if (cmd) return cmd; }
+  if (key === 'GET /revenue') return json(await fdRevenue(env));
+  if (key === 'GET /renewals') return json(await fdRenewals(env));
   if (key === 'GET /overview') return json(await fdOverview(env));
   if (key === 'GET /ledger') return json(await fdLedger(env));
   if (key === 'GET /ai') return json(await fdAi(env));
@@ -2384,7 +2386,7 @@ const FD_SCHEMA2 = [
   `CREATE TABLE IF NOT EXISTS founder_activity(id TEXT PRIMARY KEY,org TEXT,project TEXT,src TEXT,text TEXT,at INTEGER)`,
   `CREATE INDEX IF NOT EXISTS ix_fd_act ON founder_activity(org,at)`,
 ];
-const FD_ALTERS2 = [['founder_orgs', 'vip_until', "TEXT DEFAULT ''"], ['founder_orgs', 'locked', "TEXT DEFAULT '[]'"], ['founder_orgs', 'lock_reason', "TEXT DEFAULT ''"], ['founder_orgs', 'email', "TEXT DEFAULT ''"], ['founder_projects', 'lockdown', 'INTEGER DEFAULT 0'], ['founder_orgs', 'vip_prev', 'TEXT'], ['founder_orgs', 'vip_since', "TEXT DEFAULT ''"], ['founder_orgs', 'synced_at', 'INTEGER DEFAULT 0'], ['founder_projects', 'cmd_at', 'INTEGER DEFAULT 0'], ['founder_orgs', 'kicked_at', 'INTEGER DEFAULT 0'], ['founder_orgs', 'ctl', 'INTEGER DEFAULT 0'], ['founder_orgs', 'vip_prev_ctl', 'INTEGER DEFAULT 0'], ['founder_orgs', 'paid_plan', "TEXT DEFAULT ''"]];
+const FD_ALTERS2 = [['founder_orgs', 'vip_until', "TEXT DEFAULT ''"], ['founder_orgs', 'locked', "TEXT DEFAULT '[]'"], ['founder_orgs', 'lock_reason', "TEXT DEFAULT ''"], ['founder_orgs', 'email', "TEXT DEFAULT ''"], ['founder_projects', 'lockdown', 'INTEGER DEFAULT 0'], ['founder_orgs', 'vip_prev', 'TEXT'], ['founder_orgs', 'vip_since', "TEXT DEFAULT ''"], ['founder_orgs', 'synced_at', 'INTEGER DEFAULT 0'], ['founder_projects', 'cmd_at', 'INTEGER DEFAULT 0'], ['founder_orgs', 'kicked_at', 'INTEGER DEFAULT 0'], ['founder_orgs', 'ctl', 'INTEGER DEFAULT 0'], ['founder_orgs', 'vip_prev_ctl', 'INTEGER DEFAULT 0'], ['founder_orgs', 'paid_plan', "TEXT DEFAULT ''"], ['founder_orgs', 'plan_until', "TEXT DEFAULT ''"], ['founder_orgs', 'cycle', "TEXT DEFAULT ''"], ['founder_orgs', 'plan_usd', 'REAL DEFAULT 0'], ['founder_orgs', 'last_plan', "TEXT DEFAULT ''"]];
 // kicked institutions stay in the table (payment history, orders to the project server) but leave every active list and count
 const fdKept = (list) => list.filter((o) => o.status !== 'kicked');
 // an expired VIP grant puts the earlier plan back
@@ -2412,6 +2414,7 @@ async function fdBridge(req, env, ctx, url, pr, p) {
       activeUsers: fdInt(b.active_users, 'active_users'), students: fdInt(b.students_total, 'students_total'),
       plans: Object.fromEntries(Object.entries(b.plans || {}).slice(0, 20).map(([k, v]) => [fdStr(k, 40), fdInt(v, 'plans')])),
       revenue: (Array.isArray(b.revenue_by_method) ? b.revenue_by_method : []).slice(0, 20).map((r) => ({ method: fdStr(r.method, 30), currency: fdStr(r.currency, 5) || 'BDT', amount: fdNum(r.amount, 'amount') })),
+      monthly: (Array.isArray(b.revenue_monthly) ? b.revenue_monthly : []).slice(0, 24).filter((r) => r && /^\d{4}-\d{2}$/.test(String(r.m))).map((r) => ({ m: String(r.m), currency: fdStr(r.currency, 5) || 'USD', amount: fdNum(r.amount, 'amount') })),
     };
     const known = new Map((await fdAll(env, 'SELECT * FROM founder_orgs WHERE project=?', pr.id)).map((o) => [o.external_id, o])), writes = [], seen = new Set(); let created = 0;
     const tomb = new Map((await fdAll(env, 'SELECT external_id,at FROM founder_org_tomb WHERE project=?', pr.id)).map((t) => [t.external_id, t.at])), fresh = [];
@@ -2422,10 +2425,12 @@ async function fdBridge(req, env, ctx, url, pr, p) {
       if (o && o.status === 'kicked' && o.kicked_at > 0 && born > o.kicked_at) { writes.push(db.prepare('UPDATE founder_orgs SET external_id=? WHERE id=?').bind(fdStr(ext, 60) + '#' + o.id, o.id)); o = undefined; }
       if (!o && tomb.has(ext)) { if (born <= tomb.get(ext)) continue; writes.push(db.prepare('DELETE FROM founder_org_tomb WHERE project=? AND external_id=?').bind(pr.id, ext)); }
       const st = has(x.students) ? fdInt(x.students, 'students') : o ? o.students : 0, used = has(x.ai_used) ? fdInt(x.ai_used, 'ai_used') : o ? o.ai_used : 0;
-      if (o) { const month = has(x.ai_used) ? fdMonth() : o.ai_month, diff = fdUsageDiff(o, st, used, month); if (diff) writes.push(fdActStmt(env, o.id, pr.id, 'sync', diff, now)); writes.push(db.prepare("UPDATE founder_orgs SET students=?1,ai_used=?2,ai_month=?3,email=COALESCE(NULLIF(?4,''),email),synced_at=?5,updated=?6,plan=CASE WHEN ?7<>'' AND ctl=0 AND (vip_until='' OR (vip_until<>'lifetime' AND vip_until<?8)) AND (COALESCE(plan,'') IN ('','Free') OR plan=paid_plan) THEN ?7 ELSE plan END,paid_plan=CASE WHEN ?7<>'' THEN ?7 ELSE paid_plan END WHERE id=?9").bind(st, used, month, fdStr(x.email, 160), now, now, fdStr(x.plan, 60), new Date(now).toISOString().slice(0, 10), o.id));
+      // billing facts reported by the project: when the paid plan ends, the billing cycle, the last amount paid and the last paid plan (null keeps what is stored)
+      const bPu = has(x.plan_until) ? fdDate(x.plan_until, 'plan_until') : null, bCy = has(x.cycle) ? (/^annual$/i.test(x.cycle) ? 'annual' : /^monthly$/i.test(x.cycle) ? 'monthly' : '') : null, bUsd = has(x.plan_usd) ? fdNum(x.plan_usd, 'plan_usd', 1e7) : null, bLp = has(x.last_plan) ? fdStr(x.last_plan, 60) : null;
+      if (o) { const month = has(x.ai_used) ? fdMonth() : o.ai_month, diff = fdUsageDiff(o, st, used, month); if (diff) writes.push(fdActStmt(env, o.id, pr.id, 'sync', diff, now)); writes.push(db.prepare("UPDATE founder_orgs SET students=?1,ai_used=?2,ai_month=?3,email=COALESCE(NULLIF(?4,''),email),synced_at=?5,updated=?6,plan=CASE WHEN ?7<>'' AND ctl=0 AND (vip_until='' OR (vip_until<>'lifetime' AND vip_until<?8)) AND (COALESCE(plan,'') IN ('','Free') OR plan=paid_plan) THEN ?7 ELSE plan END,paid_plan=CASE WHEN ?7<>'' THEN ?7 ELSE paid_plan END,plan_until=COALESCE(?10,plan_until),cycle=COALESCE(?11,cycle),plan_usd=COALESCE(?12,plan_usd),last_plan=COALESCE(?13,last_plan) WHERE id=?9").bind(st, used, month, fdStr(x.email, 160), now, now, fdStr(x.plan, 60), new Date(now).toISOString().slice(0, 10), o.id, bPu, bCy, bUsd, bLp));
         const paidNow = fdStr(x.plan, 60);
         if (o.ctl && paidNow && !/^free$/i.test(paidNow) && paidNow !== o.paid_plan) writes.push(fdActStmt(env, o.id, pr.id, 'sync', `Payment in project: ${paidNow}. Control room plan ${o.plan || 'none'} stays in force.`, now)); }
-      else if (fdStr(x.name)) { created++; fresh.push(x); writes.push(db.prepare('INSERT INTO founder_orgs(id,project,external_id,name,plan,purchased,email,students,ai_used,ai_month,created,updated,synced_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(rid(), pr.id, ext, fdStr(x.name, 140), fdStr(x.plan, 60), fdDate(x.since, 'since') || new Date().toISOString().slice(0, 10), fdStr(x.email, 160), st, used, fdMonth(), now, now, now)); }
+      else if (fdStr(x.name)) { created++; fresh.push(x); writes.push(db.prepare('INSERT INTO founder_orgs(id,project,external_id,name,plan,purchased,email,students,ai_used,ai_month,created,updated,synced_at,plan_until,cycle,plan_usd,last_plan) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)').bind(rid(), pr.id, ext, fdStr(x.name, 140), fdStr(x.plan, 60), fdDate(x.since, 'since') || new Date().toISOString().slice(0, 10), fdStr(x.email, 160), st, used, fdMonth(), now, now, now, bPu || '', bCy || '', bUsd || 0, bLp || '')); }
     }
     writes.push(db.prepare('UPDATE founder_projects SET active_users=?,last_sync=? WHERE id=?').bind(snap.activeUsers, now, pr.id));
     writes.push(db.prepare('INSERT INTO founder_pulse(project,snap,at) VALUES(?,?,?) ON CONFLICT(project) DO UPDATE SET snap=excluded.snap,at=excluded.at').bind(pr.id, JSON.stringify(snap), now));
@@ -2584,6 +2589,93 @@ async function fdCommand(env, req, ctx, url, key, m, path, b) {
     await fdAudit(env, req, 'message.send', FD_MSG_KINDS[kind] + ' → ' + target, title, project); return json({ ok: true, id, emailed: mails });
   }
   return null;
+}
+
+// ---------- revenue, MRR and renewals ----------
+// Monthly list prices in USD. They are used only when the real amount of an institution's last payment is not known yet.
+const FD_LIST_USD = { Starter: 35, Institution: 99, Campus: 179, Sovereign: 329, 'Institution Pro': 649 };
+const fdDayMs = 86400000, fdToday = () => new Date().toISOString().slice(0, 10);
+const fdGap = (iso) => Math.round((Date.parse(iso + 'T00:00:00Z') - Date.parse(fdToday() + 'T00:00:00Z')) / fdDayMs);
+const fdPlus = (iso, d) => new Date(Date.parse(iso + 'T00:00:00Z') + d * fdDayMs).toISOString().slice(0, 10);
+const fdPaidPlan = (p) => !!p && !/^free$/i.test(p);
+const fdRound = (v) => Math.round(v * 100) / 100;
+// one row per institution with what it is worth per month and when its plan ends
+async function fdBillingRows(env) {
+  const orgs = await fdOrgs(env), extra = new Map((await fdAll(env, 'SELECT id,plan_until,cycle,plan_usd,last_plan,paid_plan,email FROM founder_orgs')).map((r) => [r.id, r]));
+  const rows = [];
+  for (const o of orgs) {
+    if (o.status === 'kicked') continue;
+    const x = extra.get(o.id) || {}, annual = x.cycle === 'annual', paid = fdPaidPlan(o.plan) && !o.vip;
+    let cur = 'USD', month = 0, basis = 'none';
+    if (x.plan_usd > 0) { month = annual ? x.plan_usd / 12 : x.plan_usd; basis = 'payment'; }
+    else if (o.total > 0) { cur = o.currency || 'BDT'; month = annual ? o.total / 12 : o.total; basis = 'recorded'; }
+    else if (FD_LIST_USD[o.plan] && x.paid_plan === o.plan) { month = FD_LIST_USD[o.plan]; basis = 'list'; }
+    let until = x.plan_until || '', est = false;
+    // a purchase typed in by hand has no end date from the project: one billing period after the purchase date is an estimate
+    if (!until && paid && basis === 'recorded' && o.purchasedAt) { until = fdPlus(String(o.purchasedAt).slice(0, 10), annual ? 366 : 31); est = true; }
+    const days = until ? fdGap(until) : null, lapsedPlan = !paid && !o.vip && until && days < 0 ? x.last_plan || '' : '';
+    if (lapsedPlan && !month && FD_LIST_USD[lapsedPlan]) { month = FD_LIST_USD[lapsedPlan]; basis = 'list'; }
+    rows.push({ o, email: x.email || '', cur, month, basis, until, est, days, paid, active: o.status === 'active', annual, lapsedPlan });
+  }
+  return rows;
+}
+async function fdRevenue(env) {
+  const rows = await fdBillingRows(env), plat = await fdPlatform(env), now = Date.now(), thisM = fdMonth();
+  const live = rows.filter((r) => r.paid && r.active && r.month > 0 && (r.days == null || r.days >= 0));
+  const mrr = {}, byCur = {}, byPlan = {}, top = [];
+  for (const r of live) {
+    fdAdd(mrr, r.cur, r.month); byCur[r.cur] = (byCur[r.cur] || 0) + 1;
+    const b = byPlan[r.o.plan] || (byPlan[r.o.plan] = { plan: r.o.plan, count: 0, mrr: {} }); b.count++; fdAdd(b.mrr, r.cur, r.month);
+    top.push({ id: r.o.id, name: r.o.name, plan: r.o.plan, cur: r.cur, month: fdRound(r.month), cycle: r.annual ? 'annual' : 'monthly', until: r.until });
+  }
+  top.sort((a, b) => b.month - a.month);
+  const arr = Object.fromEntries(Object.entries(mrr).map(([c, v]) => [c, fdRound(v * 12)])), arpa = Object.fromEntries(Object.entries(mrr).map(([c, v]) => [c, fdRound(v / byCur[c])]));
+  // cash really received, per month and per source
+  const months = Array.from({ length: 6 }, (_, i) => { const d = new Date(); return fdMonth(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() - 5 + i, 1)); });
+  const cash = [], methods = {}; let pulse = null;
+  for (const x of await fdAll(env, 'SELECT amount,currency,method,at FROM founder_payments')) { cash.push({ m: fdMonth(x.at), cur: x.currency, amount: x.amount, src: 'manual' }); const mm = methods[x.method || 'Other'] || (methods[x.method || 'Other'] = {}); fdAdd(mm, x.currency, x.amount); }
+  for (const x of plat.payments) { cash.push({ m: fdMonth(x.at), cur: x.currency, amount: x.amount, src: 'qvmpxt' }); const mm = methods[x.provider || 'Other'] || (methods[x.provider || 'Other'] = {}); fdAdd(mm, x.currency, x.amount); }
+  try { pulse = parse((await fdOne(env, "SELECT snap FROM founder_pulse WHERE project='classphera'") || {}).snap, null); } catch {}
+  if (pulse) {
+    for (const x of pulse.monthly || []) cash.push({ m: x.m, cur: x.currency || 'USD', amount: x.amount, src: 'classphera' });
+    for (const x of pulse.revenue || []) { const mm = methods[x.method || 'Other'] || (methods[x.method || 'Other'] = {}); fdAdd(mm, x.currency, x.amount); }
+  }
+  const monthly = months.map((m) => { const src = {}, tot = {}; for (const c of cash) if (c.m === m) { (src[c.src] = src[c.src] || {}); fdAdd(src[c.src], c.cur, c.amount); fdAdd(tot, c.cur, c.amount); } return { m, cash: tot, src }; });
+  const lapsed = rows.filter((r) => r.lapsedPlan && r.days >= -30), soon = live.filter((r) => r.days != null && r.days <= 30);
+  const orgs = rows.map((r) => r.o);
+  // one small snapshot per day so the MRR trend builds up
+  let trend = [];
+  try {
+    await fdRun(env, 'CREATE TABLE IF NOT EXISTS founder_mrr(day TEXT PRIMARY KEY,mrr TEXT,paying INTEGER)');
+    await fdRun(env, 'INSERT INTO founder_mrr(day,mrr,paying) VALUES(?,?,?) ON CONFLICT(day) DO UPDATE SET mrr=excluded.mrr,paying=excluded.paying', fdToday(), JSON.stringify(mrr), live.length);
+    trend = (await fdAll(env, 'SELECT day,mrr,paying FROM founder_mrr ORDER BY day DESC LIMIT 90')).reverse().map((r) => ({ day: r.day, mrr: parse(r.mrr, {}), paying: r.paying }));
+  } catch {}
+  return {
+    asOf: now, mrr, arr, arpa, paying: live.length, unpriced: rows.filter((r) => r.paid && r.active && !r.month).length,
+    byPlan: Object.values(byPlan).sort((a, b) => b.count - a.count), top: top.slice(0, 8), monthly, thisMonth: monthly[monthly.length - 1].cash, lastMonth: monthly[monthly.length - 2].cash, methods,
+    dues: fdSum(orgs, 'due'), overdue: orgs.filter((o) => o.overdue).length,
+    lapsed: { count: lapsed.length, value: lapsed.reduce((m, r) => fdAdd(m, r.cur, r.month), {}) },
+    renewing: { count: soon.length, value: soon.reduce((m, r) => fdAdd(m, r.cur, r.annual ? r.month * 12 : r.month), {}) },
+    trend, month: thisM,
+  };
+}
+async function fdRenewals(env) {
+  const rows = await fdBillingRows(env), items = [];
+  for (const r of rows) {
+    const o = r.o; let kind = '', until = '', days = null, est = r.est;
+    if (o.vip && o.vipUntil && o.vipUntil !== 'lifetime') { kind = 'vip'; until = o.vipUntil; days = fdGap(until); est = false; }
+    else if (r.paid && r.until) { kind = 'plan'; until = r.until; days = r.days; }
+    else if (r.lapsedPlan) { kind = 'lapsed'; until = r.until; days = r.days; }
+    if (!kind || days == null || days > 90 || days < -60 || (est && days < -7)) continue;
+    items.push({ id: o.id, externalId: o.externalId, project: o.project, name: o.name, contact: o.contact, email: r.email, kind, plan: kind === 'lapsed' ? r.lapsedPlan : o.plan, status: o.status, until, days, est, cycle: r.annual ? 'annual' : 'monthly', cur: r.cur, month: fdRound(r.month), renew: fdRound(r.annual ? r.month * 12 : r.month), basis: r.basis, due: o.due, dueCur: o.currency, students: o.students });
+  }
+  items.sort((a, b) => a.days - b.days);
+  const bucket = (f) => { const l = items.filter(f); return { count: l.length, value: l.filter((x) => x.kind !== 'vip').reduce((m, x) => fdAdd(m, x.cur, x.month), {}) }; };
+  const timeline = Array.from({ length: 31 }, (_, d) => items.filter((x) => x.kind !== 'lapsed' && x.days === d).length);
+  return {
+    asOf: Date.now(), items, timeline,
+    buckets: { expired: bucket((x) => x.kind === 'lapsed' || (x.kind === 'plan' && x.days < 0)), d3: bucket((x) => x.kind === 'plan' && x.days >= 0 && x.days <= 3), d7: bucket((x) => x.kind === 'plan' && x.days >= 4 && x.days <= 7), d30: bucket((x) => x.kind === 'plan' && x.days >= 8 && x.days <= 30), vip: { count: items.filter((x) => x.kind === 'vip').length, value: {} } },
+  };
 }
 
 // ================================================= end of FOUNDER MODE =================================================
