@@ -274,18 +274,120 @@ async function sentry(env, err, extra) {
     await fetch(`${d.protocol}//${d.host}/api/${proj}/store/`, { method: 'POST', headers: { 'content-type': 'application/json', 'x-sentry-auth': `Sentry sentry_version=7, sentry_key=${d.username}, sentry_client=qvmpxt/3` }, body: JSON.stringify({ event_id: rid(16), timestamp: Date.now() / 1000, platform: 'javascript', level: 'error', message: String((err && err.message) || err).slice(0, 500), extra }), signal: AbortSignal.timeout(5000) });
   } catch { /* ignore */ }
 }
-async function sendMail(env, to, subject, html) {
-  const url = env.MAIL_WEBHOOK_URL || DEFAULT_MAIL_URL, secret = env.MAIL_WEBHOOK_SECRET;
-  if (!url || !secret || !emailOk(to)) return false;
+/* ───────────── Gmail API mail (secrets: GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET, GMAIL_REFRESH_TOKEN) ───────────── */
+const gmailOn = (env) => !!(env.GMAIL_CLIENT_ID && env.GMAIL_CLIENT_SECRET && env.GMAIL_REFRESH_TOKEN);
+const GMAIL_TOK = { key: '', token: '', exp: 0 };
+const gmailAddr = (v) => /^[A-Za-z0-9.!#$%&'*+\/=?^_`{|}~-]+@[A-Za-z0-9-]+(\.[A-Za-z0-9-]+)+$/.test(v) && v.length <= 254;
+const gmailB64 = (s) => { const u = new TextEncoder().encode(s); let t = ''; for (let i = 0; i < u.length; i += 8192) t += String.fromCharCode(...u.subarray(i, i + 8192)); return btoa(t); };
+function gmailSubject(s) {   // RFC 2047 encoded words, never splitting a character
+  const out = []; let part = '', size = 0;
+  for (const ch of s) { const n = new TextEncoder().encode(ch).length; if (size + n > 45) { out.push(part); part = ''; size = 0; } part += ch; size += n; }
+  if (part) out.push(part);
+  return out.map((p) => '=?UTF-8?B?' + gmailB64(p) + '?=').join('\r\n ');
+}
+const gmailPlain = (h) => String(h).replace(/<(style|script)[\s\S]*?<\/\1>/gi, '').replace(/<a\b[^>]*href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi, '$2: $1').replace(/<(br|\/p|\/div|\/h\d|\/li|\/tr)\b[^>]*>/gi, '\n').replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&').replace(/\n{3,}/g, '\n\n').trim();
+function gmailRaw(to, subject, text, html) {   // RFC 2822 message, Base64URL encoded
+  const wrap = (s) => gmailB64(s).replace(/.{76}/g, '$&\r\n');
+  const part = (type, s) => `Content-Type: ${type}; charset=UTF-8\r\nContent-Transfer-Encoding: base64\r\n\r\n${wrap(s)}`;
+  const head = `To: ${to}\r\nSubject: ${gmailSubject(subject)}\r\nMIME-Version: 1.0\r\n`;
+  const mark = 'qv_' + crypto.randomUUID().replace(/-/g, '');
+  const msg = html ? `${head}Content-Type: multipart/alternative; boundary="${mark}"\r\n\r\n--${mark}\r\n${part('text/plain', text || gmailPlain(html))}\r\n--${mark}\r\n${part('text/html', html)}\r\n--${mark}--\r\n` : head + part('text/plain', text);
+  return gmailB64(msg).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+async function gmailToken(env, fresh) {
+  const id = String(env.GMAIL_CLIENT_ID).trim(), secret = String(env.GMAIL_CLIENT_SECRET).trim(), refresh = String(env.GMAIL_REFRESH_TOKEN).trim(), key = id + '|' + secret + '|' + refresh;
+  if (!fresh && GMAIL_TOK.key === key && GMAIL_TOK.exp > Date.now()) return GMAIL_TOK.token;
+  const r = await fetch('https://oauth2.googleapis.com/token', { method: 'POST', headers: { 'content-type': 'application/x-www-form-urlencoded' }, body: new URLSearchParams({ client_id: id, client_secret: secret, refresh_token: refresh, grant_type: 'refresh_token' }).toString(), signal: AbortSignal.timeout(10000) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok || !j.access_token) throw new Error(`Google token error (HTTP ${r.status}): ${j.error || 'unknown'}${j.error_description ? ' - ' + j.error_description : ''}`);
+  Object.assign(GMAIL_TOK, { key, token: j.access_token, exp: Date.now() + Math.max(60, (+j.expires_in || 3600) - 120) * 1000 });
+  return j.access_token;
+}
+async function gmailSend(env, mail) {
+  const to = String((mail && mail.to) || '').trim(), subject = String((mail && mail.subject) || '').replace(/[\r\n]+/g, ' ').trim(), text = String((mail && mail.text) || ''), html = String((mail && mail.html) || '');
+  if (!gmailAddr(to)) return { ok: false, status: 400, error: 'A valid "to" email address is required' };
+  if (!subject || subject.length > 300) return { ok: false, status: 400, error: '"subject" is required (up to 300 characters)' };
+  if (!text.trim() && !html.trim()) return { ok: false, status: 400, error: '"text" or "html" is required' };
+  if (text.length > 50000 || html.length > 200000) return { ok: false, status: 400, error: 'The email body is too large' };
+  if (!gmailOn(env)) return { ok: false, status: 503, error: 'Gmail is not configured: add GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and GMAIL_REFRESH_TOKEN, then redeploy' };
+  try {
+    const body = JSON.stringify({ raw: gmailRaw(to, subject, text, html) });
+    const post = async (fresh) => fetch('https://gmail.googleapis.com/gmail/v1/users/me/messages/send', { method: 'POST', headers: { authorization: 'Bearer ' + await gmailToken(env, fresh), 'content-type': 'application/json' }, body, signal: AbortSignal.timeout(15000) });
+    let r = await post(false); if (r.status === 401) r = await post(true);
+    const j = await r.json().catch(() => ({}));
+    if (r.ok && j.id) return { ok: true, id: j.id };
+    return { ok: false, status: 502, error: `Gmail API error (HTTP ${r.status}): ${(j.error && j.error.message) || 'unknown'}`.slice(0, 300) };
+  } catch (e) { return { ok: false, status: 502, error: String((e && e.message) || e).slice(0, 300) }; }
+}
+/* Every mail attempt returns WHY it failed, so the Control Room can show it. Secrets are never included in a reason. */
+const mailUrl = (env) => String(env.MAIL_WEBHOOK_URL || DEFAULT_MAIL_URL || '').trim();
+const mailSecret = (env) => String(env.MAIL_WEBHOOK_SECRET || '');
+const mailReadyEnv = (env) => gmailOn(env) || !!(mailUrl(env) && mailSecret(env));
+const mailConfig = (env) => ({ ready: mailReadyEnv(env), gmail: gmailOn(env), gmailMissing: ['GMAIL_CLIENT_ID', 'GMAIL_CLIENT_SECRET', 'GMAIL_REFRESH_TOKEN'].filter((k) => !env[k]),
+  webhook: !!(mailUrl(env) && mailSecret(env)), webhookUrlFrom: env.MAIL_WEBHOOK_URL ? 'MAIL_WEBHOOK_URL' : 'built-in', webhookSecret: !!mailSecret(env) });
+function gmailWhy(error) {
+  const e = String(error || '');
+  if (/invalid_grant/i.test(e)) return ['Gmail-এর রিফ্রেশ টোকেন বাতিল বা মেয়াদোত্তীর্ণ (invalid_grant)', 'নতুন GMAIL_REFRESH_TOKEN তৈরি করে বসান। Google Cloud-এ অ্যাপটি "Testing" অবস্থায় থাকলে টোকেন ৭ দিনে শেষ হয়; "In production" করুন।'];
+  if (/invalid_client|unauthorized_client/i.test(e)) return ['GMAIL_CLIENT_ID বা GMAIL_CLIENT_SECRET ভুল', 'Google Cloud-এর OAuth client থেকে দুটো মান আবার কপি করুন; রিফ্রেশ টোকেনটি এই client দিয়েই তৈরি হতে হবে।'];
+  if (/HTTP 403/.test(e)) return ['Gmail API অনুমতি দেয়নি (403)', 'Google Cloud-এ Gmail API চালু করুন, এবং টোকেনে https://www.googleapis.com/auth/gmail.send অনুমতি আছে কিনা দেখুন।'];
+  if (/HTTP 429/.test(e)) return ['Gmail-এর পাঠানোর সীমা শেষ (429)', 'কিছুক্ষণ বা পরের দিন আবার চেষ্টা করুন।'];
+  if (/subrequests/i.test(e)) return ['এক অনুরোধে Cloudflare-এর সংযোগ-সীমা শেষ', 'একবারে কম প্রাপককে পাঠান, অথবা Workers Paid প্ল্যান নিন।'];
+  return ['Gmail পাঠাতে পারেনি', 'নিচের আসল জবাবটি দেখুন।'];
+}
+function hookWhy(status, finalUrl, body) {
+  const t = String(body || '');
+  if (/accounts\.google\.com/i.test(finalUrl) || status === 401 || status === 403) return ['Apps Script ওয়েব অ্যাপ সবার জন্য খোলা নয়, Google লগইন চাইছে', 'Apps Script → Deploy → Manage deployments → Edit: "Execute as: Me", "Who has access: Anyone" করে নতুন ভার্সন ডিপ্লয় করুন।'];
+  if (/authorization (is )?(required|needed)|do not have permission|permissions are not sufficient|অনুমোদন প্রয়োজন/i.test(t)) return ['Apps Script-কে ইমেইল পাঠানোর অনুমতি দেওয়া হয়নি', 'Apps Script এডিটরে একবার একটি ফাংশন Run করে "Allow" দিন, তারপর নতুন ভার্সন ডিপ্লয় করুন।'];
+  if (/script function not found:?\s*doPost/i.test(t)) return ['ডিপ্লয় করা স্ক্রিপ্টে doPost ফাংশন নেই', 'সঠিক কোড সেভ করে Deploy → Manage deployments → Edit → New version দিন।'];
+  if (/too many times|quota|limit exceeded/i.test(t)) return ['Google-এর দৈনিক ইমেইল সীমা শেষ', '২৪ ঘণ্টা পর আবার চেষ্টা করুন (সাধারণ Gmail অ্যাকাউন্টে দিনে প্রায় ১০০ প্রাপক)।'];
+  if (status === 404) return ['Webhook ঠিকানাটি পাওয়া যায়নি (404)', 'ডিপ্লয়মেন্ট মুছে গেছে বা URL ভুল। নতুন /exec URL টি MAIL_WEBHOOK_URL-এ দিন।'];
+  if (/secret|forbidden|unauthori[sz]ed|denied|invalid key|bad key/i.test(t)) return ['Webhook গোপন কী (secret) গ্রহণ করেনি', 'Cloudflare-এর MAIL_WEBHOOK_SECRET আর Apps Script-এর secret হুবহু একই হতে হবে (বাড়তি স্পেস ছাড়া)।'];
+  if (status >= 500) return [`Webhook সার্ভারে ত্রুটি (HTTP ${status})`, 'কিছুক্ষণ পর আবার চেষ্টা করুন; বারবার হলে Apps Script → Executions-এ ত্রুটি দেখুন।'];
+  if (status >= 200 && status < 300) return ['Webhook সাড়া দিয়েছে, কিন্তু "ok" বলেনি, তাই ইমেইল গেছে বলে ধরা যায় না', 'নিচের আসল জবাব দেখুন। স্ক্রিপ্টকে সফল হলে ok অথবা {"ok":true} ফেরত দিতে হবে।'];
+  return [`Webhook অনুরোধ নেয়নি (HTTP ${status})`, 'URL এবং ডিপ্লয়মেন্ট যাচাই করুন।'];
+}
+async function webhookSend(env, to, subject, html) {
+  const url = mailUrl(env), secret = mailSecret(env);
+  if (!url) return { via: 'webhook', ok: false, why: 'Webhook URL নেই', fix: 'MAIL_WEBHOOK_URL সেট করুন।' };
+  if (!secret) return { via: 'webhook', ok: false, skipped: true, why: 'Webhook URL আছে, কিন্তু MAIL_WEBHOOK_SECRET সেট করা নেই, তাই webhook-এ কিছুই পাঠানো হয়নি', fix: 'Cloudflare → আপনার প্রজেক্ট → Settings → Variables and Secrets-এ MAIL_WEBHOOK_SECRET যোগ করুন (Apps Script-এর secret-এর সমান), তারপর আবার ডিপ্লয় করুন।' };
+  let last;
   for (let attempt = 0; attempt < 2; attempt++) {
     try {
       const r = await fetch(url, { method: 'POST', headers: { 'content-type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ secret, to, subject, html }), redirect: 'follow', signal: AbortSignal.timeout(15000) });
-      const t = (await r.text()).trim();
-      if (r.ok && (t === 'ok' || /^\{\s*"ok"\s*:\s*true/.test(t))) return true;
-    } catch { /* retry once */ }
+      const t = (await r.text()).trim(), j = parse(t, null);
+      if (r.ok && (/^ok$/i.test(t) || (j && j.ok === true))) return { via: 'webhook', ok: true, status: r.status };
+      const reply = gmailPlain(t).split(secret).join('***').replace(/\s+/g, ' ').slice(0, 220);
+      const [why, fix] = hookWhy(r.status, String(r.url || ''), reply);
+      last = { via: 'webhook', ok: false, status: r.status, why, fix, reply };
+      if (r.status < 500) break;   // the script answered: sending again could deliver the same mail twice
+    } catch (e) {
+      const msg = String((e && e.message) || e).split(secret).join('***').slice(0, 200), slow = /timeout|aborted/i.test(msg + ' ' + ((e && e.name) || ''));
+      last = { via: 'webhook', ok: false, status: 0, reply: msg, why: slow ? 'Webhook ১৫ সেকেন্ডেও সাড়া দেয়নি' : /subrequests/i.test(msg) ? 'এক অনুরোধে Cloudflare-এর সংযোগ-সীমা শেষ' : 'Webhook-এ সংযোগ করা যায়নি', fix: slow ? 'ইমেইলটি পৌঁছেছে কিনা আগে দেখুন; তারপর Apps Script → Executions দেখুন।' : /subrequests/i.test(msg) ? 'একবারে কম প্রাপককে পাঠান, অথবা Workers Paid প্ল্যান নিন।' : 'MAIL_WEBHOOK_URL সঠিক কিনা দেখুন।' };
+      if (slow) break;
+    }
     if (attempt === 0) await new Promise((res) => setTimeout(res, 600));
   }
-  return false;
+  return last;
+}
+// Gmail API first (when its three secrets exist), then the webhook. The result lists every attempt.
+async function mailDeliver(env, to, subject, html) {
+  if (!emailOk(to)) return { ok: false, via: '', why: 'ইমেইল ঠিকানাটি সঠিক নয়: ' + String(to || '(খালি)').slice(0, 120), fix: 'প্রতিষ্ঠানের অ্যাডমিন ইমেইল ঠিক করুন।', attempts: [] };
+  const attempts = [];
+  if (gmailOn(env)) {
+    const g = await gmailSend(env, { to, subject: String(subject).slice(0, 300), html });
+    if (g.ok) return { ok: true, via: 'gmail', why: '', fix: '', attempts: [{ via: 'gmail', ok: true }] };
+    const [why, fix] = gmailWhy(g.error); attempts.push({ via: 'gmail', ok: false, why, fix, reply: g.error }); console.error('gmail send failed:', g.error);
+  }
+  const h = await webhookSend(env, to, subject, html); attempts.push(h);
+  if (h.ok) return { ok: true, via: 'webhook', why: '', fix: '', attempts };
+  console.error('mail webhook failed:', h.why, h.reply || '');
+  const name = (x) => (x.via === 'gmail' ? 'Gmail' : 'Webhook');
+  return { ok: false, via: '', attempts, why: attempts.map((x) => `${name(x)}: ${x.why}${x.reply ? ` [জবাব: ${x.reply}]` : ''}`).join(' | ').slice(0, 900), fix: [...new Set(attempts.map((x) => x.fix).filter(Boolean))].join(' ').slice(0, 700) };
+}
+async function sendMail(env, to, subject, html) {
+  const r = await mailDeliver(env, to, subject, html);
+  sendMail.why = r.why;
+  return r.ok;
 }
 const mailHtml = (brand, heading, text, btnUrl, btnText) => `<div style="font-family:system-ui,-apple-system,sans-serif;max-width:520px;margin:auto;padding:24px;background:#0a1022;color:#f1f5f9;border-radius:16px"><h2 style="margin:0 0 12px;color:#00f0ff">${esc(brand)}</h2><h3 style="margin:0 0 10px">${esc(heading)}</h3><p style="color:#cbd5e1;line-height:1.5">${esc(text)}</p>${btnUrl ? `<p><a href="${esc(btnUrl)}" style="display:inline-block;background:#6366f1;color:#fff;padding:12px 20px;border-radius:10px;text-decoration:none;font-weight:700">${esc(btnText)}</a></p><p style="color:#94a3b8;font-size:12px;word-break:break-all">${esc(btnUrl)}</p>` : ''}<p style="color:#64748b;font-size:12px">If you did not expect this email you can safely ignore it.</p></div>`;
 async function sendVerify(env, u, base) {
@@ -518,7 +620,7 @@ async function ensureRefCode(env, u) {
 // ---------- overdue reminders (called hourly from traffic, and from a cron trigger when one is configured) ----------
 const BOT_UA = /bot|crawl|spider|preview|facebookexternalhit|whatsapp|slack|telegram|twitter|linkedin|skype|discord|embedly|curl|wget|python-requests|headless/i;
 async function sweepOverdue(env, base, brand) {
-  if (!base || !(env.MAIL_WEBHOOK_URL || DEFAULT_MAIL_URL) || !env.MAIL_WEBHOOK_SECRET) return 0;
+  if (!base || !mailReadyEnv(env)) return 0;
   const now = Date.now(), DAY = 864e5; let sent = 0;
   const rows = await all(env, "SELECT * FROM quotes WHERE paid_at=0 AND status IN ('sent','accepted') AND client_email!='' AND remind_n<3 AND (CASE WHEN due_at>0 THEN due_at ELSE created+? END)<? AND (remind_at=0 OR remind_at<?) ORDER BY created LIMIT 15", 14 * DAY, now, now - 3 * DAY);
   for (const q of rows) {
@@ -684,7 +786,7 @@ async function translateStrings(env, lang, items) {
 
 // ---------- PWA assets ----------
 const SW_SOURCE = (brand) => `// ${brand} service worker
-const CACHE='qvmpxt-v7';
+const CACHE='qvmpxt-v9';
 self.addEventListener('install',e=>{e.waitUntil(caches.open(CACHE).then(c=>c.addAll(['/','/manifest.webmanifest','/icon.svg'])).then(()=>self.skipWaiting()))});
 self.addEventListener('activate',e=>{e.waitUntil(caches.keys().then(k=>Promise.all(k.filter(x=>x!==CACHE).map(x=>caches.delete(x)))).then(()=>self.clients.claim()))});
 self.addEventListener('fetch',e=>{
@@ -728,7 +830,7 @@ async function api(req, env, ctx, url) {
   const limitsOf = async (u) => { const c = capOf(u); return { runs: c.runs + (u.bonus_runs | 0), keys: { used: await keysUsed(u.ws), limit: c.keys }, seats: { used: await seatsUsed(u.ws), limit: c.seats } }; };
   const newUser = async (f) => { await run(env, 'INSERT INTO users(email,name,phone,salt,hash,social,email_verified,created) VALUES(?,?,?,?,?,?,?,?)', f.email, f.name, f.phone || '', f.salt || '', f.hash || '', f.social || '', f.verified ? 1 : 0, Date.now()); };
   const mailOwner = (qt, subject, text) => background(ctx, sendMail(env, qt.owner, subject, mailHtml(brand, subject, text, baseOf(env, url) + '/', 'Open dashboard')));
-  const mailReady = () => !!((env.MAIL_WEBHOOK_URL || DEFAULT_MAIL_URL) && env.MAIL_WEBHOOK_SECRET);
+  const mailReady = () => mailReadyEnv(env);
   let mm;
 
   if (p === '/api/health') {
@@ -1320,7 +1422,7 @@ async function api(req, env, ctx, url) {
     return json({ checks: [
       chk('D1 database (DB)', dbOk, 'Bind a D1 database named DB'), chk('KV (QV_KV)', env.QV_KV, 'Bind the QV_KV namespace'), chk('Vault KV (QV_VAULT)', env.QV_VAULT, 'Bind the QV_VAULT namespace'),
       chk('JWT_SECRET', env.JWT_SECRET && env.JWT_SECRET.length >= 16, 'Set JWT_SECRET to 16+ random characters'), chk('Owner email', env.OWNER_EMAIL, 'Set OWNER_EMAIL so you can review manual payments'), chk('Public URL', env.PUBLIC_URL, 'Set PUBLIC_URL (needed for reminder emails and cron)'),
-      chk('Email dispatch', mailReady(), 'Set MAIL_WEBHOOK_URL and MAIL_WEBHOOK_SECRET'), chk('AI model', env.ANTHROPIC_API_KEY, 'Set ANTHROPIC_API_KEY'),
+      chk('Email dispatch', mailReady(), 'Set MAIL_WEBHOOK_SECRET (for the mail webhook) or GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET and GMAIL_REFRESH_TOKEN'), chk('AI model', env.ANTHROPIC_API_KEY, 'Set ANTHROPIC_API_KEY'),
       chk('Turnstile (AI bot protection)', env.TURNSTILE_SITE_KEY && env.TURNSTILE_SECRET_KEY, 'Set TURNSTILE_SITE_KEY and TURNSTILE_SECRET_KEY; until then AI runs are not bot-protected'),
       chk('Google sign-in', env.GOOGLE_CLIENT_ID, 'Set GOOGLE_CLIENT_ID and add your domain to Authorized JavaScript origins'), chk('GitHub sign-in', env.GITHUB_CLIENT_ID && env.GITHUB_CLIENT_SECRET, 'Set GITHUB_CLIENT_ID and GITHUB_CLIENT_SECRET; callback URL is ' + baseOf(env, url) + '/api/auth/github/callback'),
       chk('Telegram alerts', env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID, 'Set TELEGRAM_BOT_TOKEN and TELEGRAM_CHAT_ID'),
@@ -2398,7 +2500,7 @@ const FD_SCHEMA2 = [
   `CREATE TABLE IF NOT EXISTS founder_activity(id TEXT PRIMARY KEY,org TEXT,project TEXT,src TEXT,text TEXT,at INTEGER)`,
   `CREATE INDEX IF NOT EXISTS ix_fd_act ON founder_activity(org,at)`,
 ];
-const FD_ALTERS2 = [['founder_msgs', 'sender', "TEXT DEFAULT ''"], ['founder_orgs', 'vip_until', "TEXT DEFAULT ''"], ['founder_orgs', 'locked', "TEXT DEFAULT '[]'"], ['founder_orgs', 'lock_reason', "TEXT DEFAULT ''"], ['founder_orgs', 'email', "TEXT DEFAULT ''"], ['founder_projects', 'lockdown', 'INTEGER DEFAULT 0'], ['founder_orgs', 'vip_prev', 'TEXT'], ['founder_orgs', 'vip_since', "TEXT DEFAULT ''"], ['founder_orgs', 'synced_at', 'INTEGER DEFAULT 0'], ['founder_projects', 'cmd_at', 'INTEGER DEFAULT 0'], ['founder_orgs', 'kicked_at', 'INTEGER DEFAULT 0'], ['founder_orgs', 'ctl', 'INTEGER DEFAULT 0'], ['founder_orgs', 'vip_prev_ctl', 'INTEGER DEFAULT 0'], ['founder_orgs', 'paid_plan', "TEXT DEFAULT ''"], ['founder_orgs', 'plan_until', "TEXT DEFAULT ''"], ['founder_orgs', 'cycle', "TEXT DEFAULT ''"], ['founder_orgs', 'plan_usd', 'REAL DEFAULT 0'], ['founder_orgs', 'last_plan', "TEXT DEFAULT ''"], ['founder_orgs', 'itype', "TEXT DEFAULT ''"], ['founder_orgs', 'country', "TEXT DEFAULT ''"], ['founder_orgs', 'city', "TEXT DEFAULT ''"], ['founder_orgs', 'area', "TEXT DEFAULT ''"], ['founder_orgs', 'has_ws', 'INTEGER DEFAULT 1'], ['founder_projects', 'signups_off', 'INTEGER DEFAULT 0'], ['founder_projects', 'panic_until', 'INTEGER DEFAULT 0'], ['founder_projects', 'panic_reason', "TEXT DEFAULT ''"], ['founder_projects', 'panic_at', 'INTEGER DEFAULT 0']];
+const FD_ALTERS2 = [['founder_msgs', 'sender', "TEXT DEFAULT ''"], ['founder_msgs', 'channel', "TEXT DEFAULT ''"], ['founder_msgs', 'report', "TEXT DEFAULT ''"], ['founder_orgs', 'vip_until', "TEXT DEFAULT ''"], ['founder_orgs', 'locked', "TEXT DEFAULT '[]'"], ['founder_orgs', 'lock_reason', "TEXT DEFAULT ''"], ['founder_orgs', 'email', "TEXT DEFAULT ''"], ['founder_projects', 'lockdown', 'INTEGER DEFAULT 0'], ['founder_orgs', 'vip_prev', 'TEXT'], ['founder_orgs', 'vip_since', "TEXT DEFAULT ''"], ['founder_orgs', 'synced_at', 'INTEGER DEFAULT 0'], ['founder_projects', 'cmd_at', 'INTEGER DEFAULT 0'], ['founder_orgs', 'kicked_at', 'INTEGER DEFAULT 0'], ['founder_orgs', 'ctl', 'INTEGER DEFAULT 0'], ['founder_orgs', 'vip_prev_ctl', 'INTEGER DEFAULT 0'], ['founder_orgs', 'paid_plan', "TEXT DEFAULT ''"], ['founder_orgs', 'plan_until', "TEXT DEFAULT ''"], ['founder_orgs', 'cycle', "TEXT DEFAULT ''"], ['founder_orgs', 'plan_usd', 'REAL DEFAULT 0'], ['founder_orgs', 'last_plan', "TEXT DEFAULT ''"], ['founder_orgs', 'itype', "TEXT DEFAULT ''"], ['founder_orgs', 'country', "TEXT DEFAULT ''"], ['founder_orgs', 'city', "TEXT DEFAULT ''"], ['founder_orgs', 'area', "TEXT DEFAULT ''"], ['founder_orgs', 'has_ws', 'INTEGER DEFAULT 1'], ['founder_projects', 'signups_off', 'INTEGER DEFAULT 0'], ['founder_projects', 'panic_until', 'INTEGER DEFAULT 0'], ['founder_projects', 'panic_reason', "TEXT DEFAULT ''"], ['founder_projects', 'panic_at', 'INTEGER DEFAULT 0']];
 // kicked institutions stay in the table (payment history, orders to the project server) but leave every active list and count
 const fdKept = (list) => list.filter((o) => o.status !== 'kicked');
 // an expired VIP grant puts the earlier plan back
@@ -2496,7 +2598,7 @@ async function fdBridge(req, env, ctx, url, pr, p) {
     // permanently deleted institutions are still reported, so the project server can remove them too
     const gone = await fdAll(env, 'SELECT external_id,name,at FROM founder_org_tomb WHERE project=?', pr.id);
     const orgs = await fdAll(env, 'SELECT external_id,name,status,kicked_at,plan,vip_until,locked,lock_reason,student_limit,ai_limit,features,ctl,vip_prev,vip_prev_ctl FROM founder_orgs WHERE project=? AND external_id!=\'\'', pr.id);
-    const blocks = await fdAll(env, "SELECT ip FROM founder_blocks WHERE project IN (?, '*')", pr.id), msgs = await fdAll(env, 'SELECT id,target,kind,title,body,at,sender FROM founder_msgs WHERE project=? AND at>? ORDER BY at DESC LIMIT 60', pr.id, now - 30 * 86400000);
+    const blocks = await fdAll(env, "SELECT ip FROM founder_blocks WHERE project IN (?, '*')", pr.id), msgs = await fdAll(env, "SELECT id,target,kind,title,body,at,sender FROM founder_msgs WHERE project=? AND at>? AND COALESCE(channel,'')!='email' ORDER BY at DESC LIMIT 60", pr.id, now - 30 * 86400000);
     return json({ project: { id: pr.id, name: pr.name, lockdown: !!pf.lockdown, maintenance: !!pf.maintenance, signupsOff: !!pf.signups_off, aiEnabled: pr.ai_enabled !== 0, aiLimit: pr.ai_limit || 0 }, blockedIps: blocks.map((x) => x.ip), payments: await fdPayqOrders(env, pr.id),
       removed: [...orgs.filter((o) => o.status === 'kicked').map((o) => o.external_id), ...gone.map((g) => g.external_id)],
       institutions: orgs.map((o) => ({ externalId: o.external_id, name: o.name, status: o.status, kickedAt: o.kicked_at || 0, plan: o.plan, vip: fdVip(o), vipUntil: o.vip_until, lockedFeatures: parse(o.locked, []), lockReason: o.lock_reason, studentLimit: o.student_limit, aiLimit: o.ai_limit, features: parse(o.features, {}), planByFounder: !!o.ctl, reserved: o.status === 'kicked', afterVip: o.vip_prev != null ? { plan: o.vip_prev, planByFounder: !!o.vip_prev_ctl } : null })).concat(gone.map((g) => ({ externalId: g.external_id, name: g.name, status: 'kicked', kickedAt: g.at, plan: '', vip: false, vipUntil: '', lockedFeatures: [], lockReason: '', studentLimit: 0, aiLimit: 0, features: {}, deleted: true }))),
@@ -2612,6 +2714,28 @@ async function fdCommand(env, req, ctx, url, key, m, path, b) {
     return json(await fdCommandView(env, o.id));
   }
   if (key === 'GET /messages') { background(ctx, fdPushTick(env, true)); return json({ messages: await fdMsgList(env), kinds: FD_MSG_KINDS, meta: FD_MSG_META }); }
+  if (key === 'GET /email/status') return json(mailConfig(env));
+  if (key === 'POST /email/test') {   // sends one real mail and reports every step
+    const to = fdStr(b.to, 120); if (!emailOk(to)) return fail(400, 'যে ঠিকানায় পরীক্ষা করবেন সেটি সঠিকভাবে লিখুন');
+    const when = new Date().toISOString().replace('T', ' ').slice(0, 19) + ' UTC', brand = brandOf(env);
+    const r = await mailDeliver(env, to, `[${brand}] ইমেইল পরীক্ষা · ${when}`, mailHtml(brand, 'ইমেইল পরীক্ষা সফল', `কন্ট্রোল রুম থেকে পাঠানো পরীক্ষামূলক ইমেইল। সময়: ${when}`, '', ''));
+    await fdAudit(env, req, 'email.test', to, r.ok ? 'sent via ' + r.via : r.why.slice(0, 120), '');
+    return json({ ok: true, sent: r.ok, via: r.via, why: r.why, fix: r.fix, attempts: r.attempts, config: mailConfig(env) });
+  }
+  if (key === 'POST /email/send') {
+    const to = fdStr(b.to, 254), subject = String(b.subject || '').replace(/[\r\n]+/g, ' ').trim(), text = String(b.text || '');
+    if (!emailOk(to)) return fail(400, 'ইমেইল ঠিকানাটি সঠিক নয়');
+    if (!subject || subject.length > 300) return fail(400, 'বিষয় (subject) লিখুন, সর্বোচ্চ ৩০০ অক্ষর');
+    if (!text.trim() || text.length > 50000) return fail(400, 'বার্তা লিখুন');
+    const r = await mailDeliver(env, to, subject, `<div style="font-family:system-ui,sans-serif;line-height:1.6;white-space:pre-wrap">${esc(text)}</div>`);
+    if (!r.ok) return json({ ok: false, error: r.why, fix: r.fix, attempts: r.attempts });
+    await fdAudit(env, req, 'email.send', to.slice(0, 120), subject.slice(0, 120), '');
+    return json({ ok: true, via: r.via });
+  }
+  if (key === 'GET /push/targets') {
+    const rows = await fdAll(env, "SELECT id,external_id,name FROM founder_orgs WHERE project=? AND status!='kicked' ORDER BY name LIMIT 1000", fdStr(url.searchParams.get('project'), 60));
+    return json({ targets: rows.map((o) => ({ id: o.id, value: o.external_id || o.id, name: o.name })) });
+  }
   if (key === 'GET /push/reach') {
     const project = fdStr(url.searchParams.get('project'), 60); let target = fdStr(url.searchParams.get('target'), 80) || '*';
     const out = await fdReach(env, baseOf(env, url), project, target), pr = await fdOne(env, 'SELECT id,name,url FROM founder_projects WHERE id=?', project), link = pr && fdApp(env, pr);
@@ -2639,32 +2763,79 @@ async function fdCommand(env, req, ctx, url, key, m, path, b) {
     return json({ ok: true, deleted: id, app });
   }
   if (key === 'POST /messages') {
-    const kind = fdKind(b.kind), title = fdStr(b.title, 120), body = fdStr(b.body, 2000), project = fdStr(b.project, 60); let target = fdStr(b.target, 80) || '*';
+    const kind = fdKind(b.kind), title = fdStr(b.title, 120), body = fdStr(b.body, 2000), project = fdStr(b.project, 60); let target = fdStr(b.target, 80);
     if (!title || !body) return fail(400, 'Write a title and a message');
+    if (!target) return fail(400, 'প্রাপক বাছাই করুন (Choose a recipient)');
+    // older screens send only the email flag
+    const channel = ['push', 'email', 'both'].includes(b.channel) ? b.channel : b.email ? 'both' : 'push', wantPush = channel !== 'email', wantMail = channel !== 'push';
     const pr = await fdOne(env, 'SELECT id,name,url FROM founder_projects WHERE id=?', project); if (!pr) return fail(404, 'Project not found');
-    if (target !== '*') { const o = await fdOne(env, "SELECT external_id FROM founder_orgs WHERE project=? AND id=? AND external_id!=''", project, target); if (o) target = o.external_id; }   // the project app knows its own ids
+    if (target !== '*') {   // a single recipient must be a real institution of this project, otherwise nothing is sent
+      const o = await fdOne(env, "SELECT id,external_id FROM founder_orgs WHERE project=?1 AND status!='kicked' AND (id=?2 OR external_id=?2) ORDER BY id=?2 DESC LIMIT 1", project, target);
+      if (!o) return fail(404, 'এই প্রতিষ্ঠানটি পাওয়া যায়নি (Institution not found in this project)');
+      target = o.external_id || o.id;   // the project app knows its own ids
+    }
     const link = fdApp(env, pr);
     const sender = b.sender === 'QVMPXT' ? 'QVMPXT' : fdStr(pr.name, 40) || 'QVMPXT', base = baseOf(env, url);
-    const id = rid(12); let mails = 0;
-    await fdRun(env, 'INSERT INTO founder_msgs(id,project,target,kind,title,body,at,sender) VALUES(?,?,?,?,?,?,?,?)', id, project, target, kind, title, body, now, sender);
+    const id = rid(12), rec = [], subjectLine = `[${FD_MSG_KINDS[kind]}] ${title}`, headLine = `${FD_MSG_META[kind].emoji} ${FD_MSG_META[kind].bn} · ${title}`, mailFrom = sender + ' · QVMPXT Core High-Command';
+    let mails = 0;
+    // one mail to one address, with the result kept for the delivery report
+    const mailOne = async (name, to, text, btnUrl, btnText) => {
+      const r = await mailDeliver(env, to, subjectLine, mailHtml(mailFrom, headLine, text, btnUrl, btnText));
+      rec.push({ name, to, ok: r.ok, via: r.via, why: r.why, fix: r.fix });
+      return r.ok;
+    };
+    const noAddress = (name, why, fix) => rec.push({ name, to: '', ok: false, via: '', why, fix });
+    await fdRun(env, 'INSERT INTO founder_msgs(id,project,target,kind,title,body,at,sender,channel) VALUES(?,?,?,?,?,?,?,?,?)', id, project, target, kind, title, body, now, sender, channel);
     await fdRun(env, 'INSERT INTO founder_kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', 'base', base);
-    const queued = await fdEnqueue(env, id, project, target), devices = (queued.meta && queued.meta.changes) || 0;
+    let devices = 0;
+    if (wantPush) { const queued = await fdEnqueue(env, id, project, target); devices = (queued.meta && queued.meta.changes) || 0; }
     await fdRun(env, 'DELETE FROM founder_dlv WHERE at<?', now - 90 * 86400000);
     if (devices) await fdDrain(env).catch(() => {});
-    if (b.email) {
-      const rows = await fdAll(env, "SELECT o.id,o.email,o.name,k.v ver FROM founder_orgs o LEFT JOIN founder_kv k ON k.k='inboxv:'||o.id WHERE o.project=? AND o.email!='' AND o.status!='kicked' AND (?='*' OR o.external_id=? OR o.id=?) LIMIT 100", project, target, target, target), secret = await fdInboxSecret(env);
-      for (const r of rows) if (await sendMail(env, r.email, `[${FD_MSG_KINDS[kind]}] ${title}`, mailHtml(sender + ' · QVMPXT Core High-Command', `${FD_MSG_META[kind].emoji} ${FD_MSG_META[kind].bn} · ${title}`, `Dear ${r.name}, ${body}`, link ? link.base : `${base}/inbox#t=${await fdInboxToken(env, r.id, secret, r.ver || '')}`, link ? sender + ' অ্যাপ খুলুন' : 'অফিসিয়াল ইনবক্স খুলুন'))) mails++;
-      if (mails) await fdRun(env, 'UPDATE founder_msgs SET emailed=? WHERE id=?', mails, id);
+    const noEmailOrgs = [];
+    if (wantMail) {
+      const rows = await fdAll(env, "SELECT o.id,o.email,o.name,k.v ver FROM founder_orgs o LEFT JOIN founder_kv k ON k.k='inboxv:'||o.id WHERE o.project=? AND o.status!='kicked' AND (?='*' OR o.external_id=? OR o.id=?) ORDER BY o.email='' LIMIT 300", project, target, target, target), secret = await fdInboxSecret(env);
+      let tried = 0;
+      for (const r of rows) {
+        if (!r.email) { noEmailOrgs.push(r.name); continue; }
+        if (tried >= 100) { noAddress(r.name, 'একবারে সর্বোচ্চ ১০০টি ইমেইল যায়; এটি বাকি রয়ে গেছে', 'এই প্রতিষ্ঠানকে আলাদা করে পাঠান।'); continue; }
+        tried++;
+        // an email-only message is not in any inbox, so its button must not point there
+        const btn = link ? link.base : wantPush ? `${base}/inbox#t=${await fdInboxToken(env, r.id, secret, r.ver || '')}` : '';
+        if (await mailOne(r.name, r.email, `Dear ${r.name}, ${body}`, btn, link ? sender + ' অ্যাপ খুলুন' : 'অফিসিয়াল ইনবক্স খুলুন')) mails++;
+      }
     }
     let app = null;
-    if (link) {
-      const meta = FD_MSG_META[kind], j = await fdAppCall(link, { message: { id, target, type: kind, label: meta.label, labelBn: meta.bn, emoji: meta.emoji, color: meta.color, urgent: !!meta.urgent, sender, title, body, at: now, noMail: mails > 0 } });
+    if (link && wantPush) {
+      const meta = FD_MSG_META[kind], j = await fdAppCall(link, { message: { id, target, type: kind, label: meta.label, labelBn: meta.bn, emoji: meta.emoji, color: meta.color, urgent: !!meta.urgent, sender, title, body, at: now, noMail: !wantMail || mails > 0 } });
       const res = j.ok && Array.isArray(j.results) ? j.results : [];
       if (res.length) await fdAppReport(env, project, res.filter((x) => x.sent > 0).map((x) => ({ id, external_id: x.external_id, event: 'sent', n: x.sent })));
       app = { ok: !!j.ok, why: j.why || '', on: j.on !== false, sent: res.reduce((a, x) => a + (+x.sent || 0), 0), queued: res.reduce((a, x) => a + (+x.queued || 0), 0), box: j.box || null };
     }
+    // no mail went out so far: use the admin addresses the project app knows for this one institution
+    let contactsNote = '';
+    if (wantMail && !mails && link && target !== '*') {
+      let box = app && app.box;
+      if (!wantPush) { const d = await fdAppCall(link, { dry: true, target }); if (d.ok) box = d.box || null; else contactsNote = `অ্যাপ থেকে অ্যাডমিনের ঠিকানা আনা যায়নি (${d.why || 'error'})`; }
+      if (box && !+box.mail) {
+        const tried = new Set(rec.map((x) => x.to.toLowerCase()));
+        for (const c of (box.contacts || []).filter((x) => x && emailOk(x.mail) && !tried.has(String(x.mail).toLowerCase())).slice(0, 5)) if (await mailOne('অ্যাডমিন', c.mail, body, link.base, sender + ' অ্যাপ খুলুন')) mails++;
+        if (mails && app && app.box) { app.box.mail = mails; app.box.mailReady = true; app.box.mailWhy = ''; }
+      }
+    }
+    const appMails = wantMail && wantPush ? (app && app.box && +app.box.mail) || 0 : 0;
+    // the app's own mail service sent the admins a copy although the Control Room's attempt did not
+    if (appMails && !mails) rec.push({ name: pr.name + ' অ্যাপ', to: 'অ্যাডমিন', ok: true, via: 'app', why: '', fix: '' });
+    else if (wantMail && !mails && app && app.box && app.box.mailError) noAddress(pr.name + ' অ্যাপ', 'অ্যাপের নিজের ইমেইল সার্ভিসও পাঠাতে পারেনি: ' + String(app.box.mailError).slice(0, 220), 'অ্যাপের ইমেইল সেটিং দেখুন।');
+    if (wantMail && noEmailOrgs.length && !(appMails && target !== '*')) for (const name of noEmailOrgs.slice(0, 40)) {
+      if (target !== '*' && rec.some((x) => x.ok)) break;
+      noAddress(name, 'এই প্রতিষ্ঠানের কোনো ইমেইল ঠিকানা কন্ট্রোল রুমে নেই' + (contactsNote ? ' · ' + contactsNote : ''), 'প্রতিষ্ঠানের অ্যাডমিন অ্যাকাউন্টে ইমেইল যোগ করুন; পরের সিঙ্কে ঠিকানাটি চলে আসবে।');
+    }
+    if (wantMail && !rec.length) noAddress('—', 'পাঠানোর মতো কোনো প্রতিষ্ঠান বা ইমেইল ঠিকানা পাওয়া যায়নি' + (contactsNote ? ' · ' + contactsNote : ''), 'প্রাপক ও তার ইমেইল ঠিকানা যাচাই করুন।');
+    const sentCount = mails || appMails, failedRows = rec.filter((x) => !x.ok), missing = Math.max(0, noEmailOrgs.length - 40);
+    const mail = wantMail ? { sent: sentCount, failed: failedRows.length + missing, results: [...failedRows, ...rec.filter((x) => x.ok)].slice(0, 100), more: missing, error: sentCount ? '' : (failedRows[0] && failedRows[0].why) || 'কোনো ইমেইল যায়নি', config: mailConfig(env) } : null;
+    if (wantMail) await fdRun(env, 'UPDATE founder_msgs SET emailed=?,report=? WHERE id=?', sentCount, JSON.stringify(mail), id);
     const st = await fdOne(env, "SELECT COALESCE(SUM(status='sent'),0) sent, COALESCE(SUM(status='queued'),0) queued FROM founder_dlv WHERE msg=?", id);
-    await fdAudit(env, req, 'message.send', FD_MSG_KINDS[kind] + ' → ' + target, title, project); return json({ ok: true, id, emailed: mails, devices, pushed: st.sent, queued: st.queued, app });
+    await fdAudit(env, req, 'message.send', FD_MSG_KINDS[kind] + ' → ' + target + ' [' + channel + ']', title, project); return json({ ok: true, id, channel, emailed: sentCount, mail, devices, pushed: st.sent, queued: st.queued, app });
   }
   return null;
 }
@@ -3005,7 +3176,7 @@ async function fdAppReport(env, project, items) {
   if (writes.length) await db.batch(writes);
 }
 async function fdMsgList(env) {
-  const messages = await fdAll(env, 'SELECT * FROM founder_msgs ORDER BY at DESC LIMIT 60');
+  const messages = (await fdAll(env, 'SELECT * FROM founder_msgs ORDER BY at DESC LIMIT 60')).map((x) => ({ ...x, report: parse(x.report, null) }));
   const stats = new Map((await fdAll(env, "SELECT msg,COUNT(*) devices,SUM(status='sent' OR ack_at>0) sent,SUM(ack_at>0) delivered,SUM(status='queued') queued,SUM(status IN ('failed','gone')) failed FROM founder_dlv WHERE msg IN (SELECT id FROM founder_msgs ORDER BY at DESC LIMIT 60) GROUP BY msg")).map((x) => [x.msg, x]));
   const reads = new Map((await fdAll(env, 'SELECT msg,COUNT(*) n FROM founder_reads WHERE msg IN (SELECT id FROM founder_msgs ORDER BY at DESC LIMIT 60) GROUP BY msg')).map((x) => [x.msg, x.n]));
   return messages.map((x) => ({ ...x, push: stats.get(x.id) || { devices: 0, sent: 0, delivered: 0, queued: 0, failed: 0 }, reads: reads.get(x.id) || 0 }));
@@ -3017,7 +3188,7 @@ async function fdReach(env, base, project, target) {
   return out;
 }
 async function fdOrgMsgs(env, o, limit) {
-  return fdAll(env, "SELECT m.id,m.kind,m.title,m.body,m.sender,m.at,m.target,(SELECT at FROM founder_reads r WHERE r.msg=m.id AND r.org=?1) read_at,(SELECT COUNT(*) FROM founder_dlv d WHERE d.msg=m.id AND d.org=?1 AND d.ack_at>0) delivered FROM founder_msgs m WHERE m.project=?2 AND (m.target=?1 OR (?3!='' AND m.target=?3) OR (m.target='*' AND m.at>=?4)) AND m.at>?5 ORDER BY m.at DESC LIMIT ?6",
+  return fdAll(env, "SELECT m.id,m.kind,m.title,m.body,m.sender,m.at,m.target,(SELECT at FROM founder_reads r WHERE r.msg=m.id AND r.org=?1) read_at,(SELECT COUNT(*) FROM founder_dlv d WHERE d.msg=m.id AND d.org=?1 AND d.ack_at>0) delivered FROM founder_msgs m WHERE m.project=?2 AND (m.target=?1 OR (?3!='' AND m.target=?3) OR (m.target='*' AND m.at>=?4)) AND m.at>?5 AND COALESCE(m.channel,'')!='email' ORDER BY m.at DESC LIMIT ?6",
     o.id, o.project, o.external_id || '', (o.created || 0) - 30 * 86400000, Date.now() - 180 * 86400000, limit);
 }
 
@@ -3025,7 +3196,7 @@ async function fdOrgMsgs(env, o, limit) {
 async function fdInboxApi(req, env, ctx, url) {
   if (!fdDb(env)) return fail(503, 'Database is not bound');
   // the full schema check costs many queries: run it only when the tables are really missing
-  await fdOne(env, 'SELECT sender FROM founder_msgs LIMIT 1').catch(() => fdInit(env));
+  await fdOne(env, 'SELECT sender,channel,report FROM founder_msgs LIMIT 1').catch(() => fdInit(env));
   const p = url.pathname.slice('/api/inbox/'.length), open = p === 'ack';   // the receipt may come from a project's own service worker
   const allow = (res) => { if (!open) return res; const h = new Headers(res.headers); h.set('access-control-allow-origin', '*'); return new Response(res.body, { status: res.status, headers: h }); };
   if (req.method !== 'POST') return fail(405, 'Use POST');
