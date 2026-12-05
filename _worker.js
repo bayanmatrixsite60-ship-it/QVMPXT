@@ -413,7 +413,9 @@ const mailHtml = (brand, heading, text, btnUrl, btnText) => `<div style="font-fa
      facts [{label,labelBn,value}]                        extra rows in the details block
      sections [{title,emoji,body,items[]}]                extra surface cards after the body
      steps [..] , stepsTitle                              numbered checklist
-     buttons [{label,url,style:'primary'|'secondary'|'link'}]   up to 4, https/http/mailto/tel only
+     buttons [{label,labelBn,url,style:'primary'|'secondary'|'link'}]   up to 4, https/http/mailto/tel only; labelBn adds the Bengali line
+     actions false                                        switch off the one-tap quick actions of this kind (see QVX_ACTIONS)
+     calendar {title,start,end,location}                  ISO times; adds an "Add to calendar" quick action
      badges [{label,color}]                               extra pills in the banner
      help (true|false)                                    "need a hand" block with the support contacts
      support {email,whatsapp}, tagline, footerNote, footerLinks [{label,url}]
@@ -421,7 +423,7 @@ const mailHtml = (brand, heading, text, btnUrl, btnText) => `<div style="font-fa
    ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
 const QVX_FONT = "'Segoe UI','Helvetica Neue',Helvetica,Arial,'Noto Sans Bengali','Kohinoor Bangla','Nirmala UI',Vrinda,sans-serif";
 const QVX_TAG = 'One platform. Complete control. Zero compromise.';
-const QVX_C = { night: '#070B22', canvas: '#ECEFF8', card: '#FFFFFF', surface: '#F5F7FC', line: '#E1E6F3', text: '#161B3A', muted: '#4A5480', faint: '#5C6690', soft: '#B7C0E6', dim: '#98A3D1', cyan: '#22E0FF', indigo: '#6366F1' };
+const QVX_C = { night: '#050716', canvas: '#03040C', card: '#0B1130', surface: '#111A40', line: '#222C5C', text: '#F2F5FF', muted: '#BAC4EC', faint: '#97A3D6', soft: '#C9D2F7', dim: '#8793C7', cyan: '#27E1FF', indigo: '#7C7FFF' };
 const QVX_PRIORITY = {
   standard: { en: 'Standard', bn: 'সাধারণ', color: '#3B82F6' },
   high: { en: 'High', bn: 'গুরুত্বপূর্ণ', color: '#F59E0B' },
@@ -436,15 +438,39 @@ const QVX_VARIANTS = {
     callout: { emoji: '⚠️', title: ['Action required', 'করণীয়'], text: ['Please read this notice carefully and respond promptly.', 'অনুগ্রহ করে নোটিশটি মনোযোগ দিয়ে পড়ুন এবং দ্রুত ব্যবস্থা নিন।'] } },
   billing: { en: 'Payment Reminder', bn: 'পেমেন্ট রিমাইন্ডার', emoji: '💳', color: '#F59E0B', priority: 'high', help: true,
     tag: ['A reminder about your subscription', 'আপনার সাবস্ক্রিপশন সম্পর্কিত রিমাইন্ডার'], sign: ['Respectfully', 'শ্রদ্ধাসহ'],
-    callout: { emoji: '💳', title: ['Already paid?', 'ইতোমধ্যে পরিশোধ করেছেন?'], text: ['If this payment is already complete, please disregard this reminder and accept our thanks.', 'ইতোমধ্যে পরিশোধ করে থাকলে এই রিমাইন্ডারটি উপেক্ষা করুন; আপনাকে ধন্যবাদ।'] } },
+    callout: { emoji: '💳', title: ['Already paid?', 'ইতোমধ্যে পরিশোধ করেছেন?'], text: ['If this payment is already complete, please disregard this reminder and accept our thanks.', 'ইতোমধ্যে পরিশোধ করে থাকলে এই রিমাইন্ডারটি উপেক্ষা করুন। আপনাকে অসংখ্য ধন্যবাদ।'] } },
   announcement: { en: 'Announcement', bn: 'ঘোষণা', emoji: '📣', color: '#06B6D4', priority: 'standard',
     tag: ['News from QVMPXT', 'QVMPXT-এর পক্ষ থেকে নতুন খবর'], sign: ['Best regards', 'শুভেচ্ছাসহ'] },
   welcome: { en: 'Welcome', bn: 'স্বাগতম', emoji: '🎁', color: '#EC4899', priority: 'special', help: true,
-    tag: ['Something special for your institution', 'আপনার প্রতিষ্ঠানের জন্য বিশেষ কিছু'], sign: ['With warm regards', 'আন্তরিক শুভেচ্ছাসহ'] },
+    tag: ['A special gift for your institution', 'আপনার প্রতিষ্ঠানের জন্য বিশেষ উপহার'], sign: ['With warm regards', 'আন্তরিক শুভেচ্ছাসহ'] },
+  invite: { en: 'Invitation', bn: 'আমন্ত্রণ', emoji: '💌', color: '#3B82F6', priority: 'special', help: true,
+    tag: ['You are warmly invited', 'আপনি সাদরে আমন্ত্রিত'], sign: ['With warm regards', 'আন্তরিক শুভেচ্ছাসহ'] },
   celebration: { en: 'Greetings', bn: 'শুভেচ্ছা', emoji: '🎉', color: '#8B5CF6', priority: 'special',
     tag: ['With warm regards from QVMPXT', 'QVMPXT-এর পক্ষ থেকে আন্তরিক শুভেচ্ছা'], sign: ['With warm regards', 'আন্তরিক শুভেচ্ছাসহ'] },
 };
-const QVX_KIND_VARIANT = { notice: 'notice', warning: 'alert', payment: 'billing', update: 'announcement', offer: 'announcement', gift: 'welcome', invitation: 'welcome', appreciation: 'celebration', greeting: 'celebration', congrats: 'celebration', festival: 'celebration' };
+const QVX_KIND_VARIANT = { notice: 'notice', warning: 'alert', payment: 'billing', update: 'announcement', offer: 'announcement', gift: 'welcome', invitation: 'invite', appreciation: 'celebration', greeting: 'celebration', congrats: 'celebration', festival: 'celebration' };
+
+/* Quick actions: the one-tap replies a recipient needs for each kind of message. Pure data: add a kind here and every mail of that
+   kind gets its buttons, nothing else changes. via = channels in order of preference (the support WhatsApp/e-mail known to the engine);
+   msg = [English, বাংলা] with {ref} and {title}; link:'place' = the first web link on a 📍 line of the message. A button whose
+   channel is not configured is simply left out, so no mail ever carries a dead button. */
+const QVX_ACTIONS = {
+  invitation: [
+    { en: 'Confirm attendance', bn: 'অংশগ্রহণ নিশ্চিত করুন', icon: '✅', via: ['wa', 'mail'], msg: ['We will attend: {title} (Ref. {ref})', 'আমরা অংশগ্রহণ করব: {title} (রেফ. {ref})'] },
+    { en: 'Open event link', bn: 'স্থান বা লিংক খুলুন', icon: '📍', link: 'place' },
+  ],
+  payment: [{ en: 'Send payment details', bn: 'পেমেন্টের তথ্য পাঠান', icon: '💳', via: ['wa', 'mail'], msg: ['We have made the payment. Details: (Ref. {ref})', 'আমরা পেমেন্ট করেছি। বিস্তারিত: (রেফ. {ref})'] }],
+  warning: [{ en: 'Contact us now', bn: 'এখনই যোগাযোগ করুন', icon: '🚨', via: ['wa', 'mail'], msg: ['Regarding your urgent notice (Ref. {ref}): please contact us.', 'আপনাদের জরুরি বার্তা প্রসঙ্গে (রেফ. {ref}): অনুগ্রহ করে যোগাযোগ করুন।'] }],
+  notice: [{ en: 'Confirm receipt', bn: 'পেয়েছি, ধন্যবাদ', icon: '✅', via: ['mail', 'wa'], msg: ['We have received your notice: {title} (Ref. {ref})', 'আপনাদের নোটিশটি পেয়েছি: {title} (রেফ. {ref})'] }],
+  gift: [{ en: 'Claim this gift', bn: 'উপহারটি গ্রহণ করুন', icon: '🎁', via: ['wa', 'mail'], msg: ['We would like to claim the gift: {title} (Ref. {ref})', 'আমরা উপহারটি গ্রহণ করতে চাই: {title} (রেফ. {ref})'] }],
+  offer: [{ en: 'Get this offer', bn: 'অফারটি নিন', icon: '🏷️', via: ['wa', 'mail'], msg: ['We are interested in the offer: {title} (Ref. {ref})', 'আমরা অফারটি নিতে আগ্রহী: {title} (রেফ. {ref})'] }],
+  update: [{ en: 'Ask about this update', bn: 'আপডেট সম্পর্কে জানুন', icon: '💬', via: ['wa', 'mail'], msg: ['I have a question about: {title} (Ref. {ref})', 'এই আপডেট সম্পর্কে একটি প্রশ্ন আছে: {title} (রেফ. {ref})'] }],
+};
+/* the main button of a mail: opens the project app; the label follows the kind of message */
+const qvxAppLabel = (kind, app) => ({
+  payment: { label: `Open ${app} to pay`, labelBn: `পেমেন্টের জন্য ${app} খুলুন` },
+  update: { label: 'See what’s new', labelBn: 'নতুন কী এসেছে দেখুন' },
+}[kind] || { label: `Open ${app}`, labelBn: `${app} অ্যাপ খুলুন` });
 
 /* ── small helpers ── */
 const qvxE = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -459,9 +485,11 @@ const qvxLum = (h) => { const [r, g, b] = qvxRgb(h).map((v) => { v /= 255; retur
 const qvxCr = (a, b) => { const p = qvxLum(a), q = qvxLum(b); return (Math.max(p, q) + 0.05) / (Math.min(p, q) + 0.05); };
 const qvxReadable = (c, bg, min) => { let o = c; for (let t = 0.05; t <= 0.85 && qvxCr(o, bg) < min; t += 0.05) o = qvxMix(c, '#000000', t); return o; };
 /* one accent colour becomes a full, contrast-checked tone: text-safe link and ink colours, soft tint, border, and the best text colour for a button */
+const qvxLighten = (c, bg, min) => { let o = c; for (let t = 0.05; t <= 0.9 && qvxCr(o, bg) < min; t += 0.05) o = qvxMix(c, '#FFFFFF', t); return o; };
 const qvxTone = (hex) => {
-  const a = qvxHex(hex), tint = qvxMix(a, '#FFFFFF', 0.9), white = qvxCr(a, '#FFFFFF') >= qvxCr(a, QVX_C.night);
-  return { a, tint, line: qvxMix(a, '#FFFFFF', 0.68), link: qvxReadable(a, '#FFFFFF', 4.8), ink: qvxReadable(a, tint, 7), on: white ? '#FFFFFF' : QVX_C.night, bg: white ? qvxReadable(a, '#FFFFFF', 4.6) : a, deep: qvxMix(a, QVX_C.night, 0.6) };
+  const a = qvxHex(hex), tint = qvxMix(a, QVX_C.card, 0.84), bright = qvxLum(a) > 0.34;   // bright accents get dark button text, deep ones get white
+  const bg = bright ? a : qvxReadable(a, '#FFFFFF', 4.6);
+  return { a, tint, line: qvxMix(a, QVX_C.card, 0.5), link: qvxLighten(a, QVX_C.card, 7.5), ink: '#F4F6FF', on: bright ? QVX_C.night : '#FFFFFF', bg, bg2: qvxMix(bg, bright ? '#FFFFFF' : '#7C5CFF', bright ? 0.28 : 0.38), deep: qvxMix(a, QVX_C.night, 0.62) };
 };
 function qvxWhen(at, tz) {
   const d = new Date(+at || Date.now()), zone = tz || 'Asia/Dhaka';
@@ -482,15 +510,17 @@ function qvxInline(raw, tn) {
       const tail = (m.match(/[.,:!?)\]।…]+$/) || [''])[0], url = tail ? m.slice(0, -tail.length) : m;
       return a(url, url) + tail;
     })
-    .replace(/\*\*([^*\n]+?)\*\*/g, '<strong style="font-weight:700">$1</strong>')
+    .replace(/\*\*([^*\n]+?)\*\*/g, '<strong style="font-weight:700;color:#FFFFFF">$1</strong>')
     .replace(/`([^`\n]+)`/g, `<code style="font-family:Consolas,Menlo,monospace;font-size:14px;background:${QVX_C.surface};border:1px solid ${QVX_C.line};border-radius:5px;padding:1px 5px">$1</code>`)
     .replace(/\n/g, '<br>');
 }
 const qvxPlainInline = (s) => String(s ?? '').replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1 ($2)').replace(/\*\*([^*\n]+?)\*\*/g, '$1').replace(/`([^`\n]+)`/g, '$1');
+const QVX_BN_FIX = [[/উল্লেখিত/g, 'উল্লিখিত'], [/সহযোগীতা/g, 'সহযোগিতা'], [/সম্মানীত/g, 'সম্মানিত'], [/পরিস্কার/g, 'পরিষ্কার'], [/প্রতিযোগীতা/g, 'প্রতিযোগিতা'], [/আজকে/g, 'আজ'], [/অনুষ্টান/g, 'অনুষ্ঠান'], [/উপস্থিতী/g, 'উপস্থিতি'], [/ধন্যবাদান্তে/g, 'ধন্যবাদসহ']];
+const qvxFixBn = (v) => (typeof v === 'string' ? QVX_BN_FIX.reduce((t, [a, b]) => t.replace(a, b), v) : v);
 const qvxGap = (n) => `<div style="height:${n}px;line-height:${n}px;font-size:0">&nbsp;</div>`;
 
 function qvxBlocks(src, tn) {
-  const C = QVX_C, out = [], txt = [], P = `margin:0 0 18px;font-size:16px;line-height:1.75;color:${C.text};`;
+  const C = QVX_C, out = [], txt = [], P = `margin:0 0 18px;font-size:17px;line-height:1.8;color:${C.text};`;
   const lines = String(src ?? '').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').trim().split('\n').map((l) => l.replace(/\s+$/, ''));
   let para = [], list = null, quote = [];
   const flush = () => {
@@ -500,7 +530,7 @@ function qvxBlocks(src, tn) {
       txt.push(quote.map((q) => '> ' + qvxPlainInline(q)).join('\n')); quote = [];
     }
     if (list) {
-      const rows = list.items.map((it) => `<tr><td width="${list.ord ? 34 : 24}" valign="top" style="padding:0 0 8px;font-size:${list.ord ? 16 : 22}px;line-height:28px;font-weight:700;color:${list.ord ? tn.link : tn.a}">${list.ord ? qvxE(it.n) + '.' : '•'}</td><td valign="top" class="qv-t" style="padding:0 0 8px;font-size:16px;line-height:1.75;color:${C.text}">${qvxInline(it.s, tn)}</td></tr>`).join('');
+      const rows = list.items.map((it) => `<tr><td width="${list.ord ? 34 : 24}" valign="top" style="padding:0 0 8px;font-size:${list.ord ? 16 : 22}px;line-height:28px;font-weight:700;color:${list.ord ? tn.link : tn.a}">${list.ord ? qvxE(it.n) + '.' : '•'}</td><td valign="top" class="qv-t" style="padding:0 0 8px;font-size:17px;line-height:1.8;color:${C.text}">${qvxInline(it.s, tn)}</td></tr>`).join('');
       out.push(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rows}</table>${qvxGap(10)}`);
       txt.push(list.items.map((it) => (list.ord ? it.n + '. ' : '• ') + qvxPlainInline(it.s)).join('\n')); list = null;
     }
@@ -527,14 +557,14 @@ function qvxBlocks(src, tn) {
 
 /* ── rich HTML body: a small allow-list is kept and restyled, everything else is dropped ── */
 function qvxSanitize(src, tn) {
-  const C = QVX_C, P = `margin:0 0 18px;font-size:16px;line-height:1.75;color:${C.text};`, H = (px, mt) => `<p class="qv-t" style="margin:${mt}px 0 12px;font-size:${px}px;line-height:1.45;font-weight:800;color:${C.text}">`;
-  const L = `margin:0 0 18px;padding:0 0 0 24px;font-size:16px;line-height:1.75;color:${C.text}`;
+  const C = QVX_C, P = `margin:0 0 18px;font-size:17px;line-height:1.8;color:${C.text};`, H = (px, mt) => `<p class="qv-t" style="margin:${mt}px 0 12px;font-size:${px}px;line-height:1.45;font-weight:800;color:${C.text}">`;
+  const L = `margin:0 0 18px;padding:0 0 0 24px;font-size:17px;line-height:1.8;color:${C.text}`;
   const T = {
     p: [`<p class="qv-t" style="${P}">`, '</p>'], div: [`<div class="qv-t" style="${P}">`, '</div>'],
     h1: [H(22, 4), '</p>'], h2: [H(20, 4), '</p>'], h3: [H(18, 4), '</p>'], h4: [H(17, 4), '</p>'],
     ul: [`<ul class="qv-t" style="${L}">`, '</ul>'], ol: [`<ol class="qv-t" style="${L}">`, '</ol>'], li: ['<li style="margin:0 0 8px;padding-left:4px">', '</li>'],
     blockquote: [`<blockquote class="qv-surface qv-m" style="margin:0 0 18px;padding:12px 16px;border-left:4px solid ${tn.a};background:${C.surface};color:${C.muted};font-size:15px;line-height:1.7">`, '</blockquote>'],
-    strong: ['<strong style="font-weight:700">', '</strong>'], b: ['<strong style="font-weight:700">', '</strong>'], em: ['<em>', '</em>'], i: ['<em>', '</em>'], u: ['<u>', '</u>'], s: ['<s>', '</s>'],
+    strong: ['<strong style="font-weight:700;color:#FFFFFF">', '</strong>'], b: ['<strong style="font-weight:700;color:#FFFFFF">', '</strong>'], em: ['<em>', '</em>'], i: ['<em>', '</em>'], u: ['<u>', '</u>'], s: ['<s>', '</s>'],
     small: ['<small style="font-size:13.5px">', '</small>'], sub: ['<sub>', '</sub>'], sup: ['<sup>', '</sup>'], span: ['<span>', '</span>'],
     code: [`<code style="font-family:Consolas,Menlo,monospace;font-size:14px;background:${C.surface};border:1px solid ${C.line};border-radius:5px;padding:1px 5px">`, '</code>'], a: ['', '</a>'],
   };
@@ -588,15 +618,18 @@ function qvxExtras(x, html) {
   o.facts = arr(x.facts, 8).map((f) => ({ label: s(f && f.label, 30), labelBn: s(f && f.labelBn, 30), value: s(f && f.value, 160) })).filter((f) => f.label && f.value);
   o.sections = arr(x.sections, 6).map((c) => ({ title: s(c && c.title, 80), emoji: s(c && c.emoji, 8), body: String((c && c.body) ?? '').slice(0, 1500), items: arr(c && c.items, 12).map((i) => s(i, 240)).filter(Boolean) })).filter((c) => c.title && (c.body.trim() || c.items.length));
   o.steps = arr(x.steps, 8).map((i) => s(i, 240)).filter(Boolean);
-  o.buttons = arr(x.buttons, 4).map((b) => ({ label: s(b && b.label, 40), url: qvxUrl(b && b.url), style: ['primary', 'secondary', 'link'].includes(b && b.style) ? b.style : 'secondary' })).filter((b) => b.label && b.url);
+  o.buttons = arr(x.buttons, 4).map((b) => ({ label: s(b && b.label, 40), labelBn: s(b && b.labelBn, 40), url: qvxUrl(b && b.url), style: ['primary', 'secondary', 'link'].includes(b && b.style) ? b.style : 'secondary' })).filter((b) => b.label && b.url);
   o.footerLinks = arr(x.footerLinks, 4).map((b) => ({ label: s(b && b.label, 40), url: qvxUrl(b && b.url) })).filter((b) => b.label && /^https?:/i.test(b.url));
+  if (x.actions === false) o.actions = false;
+  if (x.calendar && typeof x.calendar === 'object' && !isNaN(Date.parse(x.calendar.start))) o.calendar = { title: s(x.calendar.title, 100), start: String(x.calendar.start).slice(0, 40), end: String(x.calendar.end || '').slice(0, 40), location: s(x.calendar.location, 160) };
   const h = String(x.html ?? html ?? '').slice(0, 20000); if (h.trim()) o.html = h;
   return o;
 }
 
 /* ── the renderer ── */
 function qvxDispatch(spec) {
-  const S = spec && typeof spec === 'object' ? spec : {}, C = QVX_C, F = QVX_FONT, E = qvxE;
+  const S = spec && typeof spec === 'object' ? { ...spec } : {}, C = QVX_C, F = QVX_FONT, E = qvxE;
+  for (const k of ['title', 'summary', 'greeting', 'body', 'html', 'footerNote']) S[k] = qvxFixBn(S[k]);
   const lang = S.lang === 'en' || S.lang === 'bn' ? S.lang : 'both';
   const vk = QVX_VARIANTS[S.variant] ? S.variant : QVX_KIND_VARIANT[S.kind] || 'notice', V = QVX_VARIANTS[vk];
   const pk = QVX_PRIORITY[S.priority] ? S.priority : S.urgent && V.priority === 'standard' ? 'high' : V.priority, PR = QVX_PRIORITY[pk];
@@ -612,7 +645,7 @@ function qvxDispatch(spec) {
   const prTxt = lang === 'en' ? PR.en : lang === 'bn' ? PR.bn : `${PR.en} (${PR.bn})`, L1 = (en, bn) => (lang === 'bn' ? bn : en), prLabel = lang === 'en' ? PR.en : lang === 'bn' ? PR.bn : PR.en + ' · ' + PR.bn, typeLabel = lang === 'en' ? typeEn : lang === 'bn' ? typeBn : typeEn + ' · ' + typeBn;
   const sup = S.support && typeof S.support === 'object' ? S.support : {}, supMail = /^\S+@\S+\.\S+$/.test(String(sup.email || '')) ? String(sup.email) : '', supWa = String(sup.whatsapp || '').replace(/\D/g, '').slice(0, 15);
   const supSubject = ref ? `Re: ${ref}` : 'Re: ' + title;
-  const supBtns = [supMail && { label: L1('Email support', 'ইমেইলে যোগাযোগ'), url: 'mailto:' + supMail + '?subject=' + encodeURIComponent(supSubject) }, supWa && { label: L1('WhatsApp', 'হোয়াটসঅ্যাপ'), url: 'https://wa.me/' + supWa + '?text=' + encodeURIComponent(ref ? ref : qvxClip(title, 80)) }].filter(Boolean);
+  const supBtns = [supMail && { label: 'Email support', labelBn: 'ইমেইলে যোগাযোগ', icon: '✉️', url: 'mailto:' + supMail + '?subject=' + encodeURIComponent(supSubject) }, supWa && { label: 'WhatsApp', labelBn: 'হোয়াটসঅ্যাপে বার্তা', icon: '💬', url: 'https://wa.me/' + supWa + '?text=' + encodeURIComponent(ref ? ref : qvxClip(title, 80)) }].filter(Boolean);
 
   /* body */
   const bodyB = S.html ? { h: qvxSanitize(S.html, tn) } : qvxBlocks(S.body, tn);
@@ -621,13 +654,43 @@ function qvxDispatch(spec) {
   const pre = one(S.preheader, 140) || qvxClip(firstLine, 120) || one(title, 120);
 
   /* buttons */
-  const btns = (Array.isArray(S.buttons) ? S.buttons : []).map((b) => ({ label: one(b && b.label, 40), url: qvxUrl(b && b.url), style: ['primary', 'secondary', 'link'].includes(b && b.style) ? b.style : 'secondary' })).filter((b) => b.label && b.url).slice(0, 4);
+  const btns = (Array.isArray(S.buttons) ? S.buttons : []).map((b) => ({ label: one(b && b.label, 40), labelBn: one(b && b.labelBn, 40), url: qvxUrl(b && b.url), style: ['primary', 'secondary', 'link'].includes(b && b.style) ? b.style : 'secondary' })).filter((b) => b.label && b.url).slice(0, 4);
   if (btns.length && !btns.some((b) => b.style === 'primary')) btns[0].style = 'primary';
   const button = (b) => {
-    const pri = b.style === 'primary', bg = pri ? tn.bg : '#FFFFFF', fg = pri ? tn.on : tn.link, bd = pri ? tn.bg : tn.link;
-    return `<table role="presentation" class="qv-btnwrap" align="left" cellpadding="0" cellspacing="0" border="0" style="margin:0 12px 12px 0"><tr><td class="${pri ? 'qv-btn1' : 'qv-btn2'}" align="center" bgcolor="${bg}" style="background:${bg};border:2px solid ${bd};border-radius:12px;mso-padding-alt:13px 28px"><a class="qv-btn" href="${E(b.url)}" target="_blank" style="display:inline-block;padding:13px 28px;font-family:${F};font-size:16px;font-weight:700;line-height:1.3;color:${fg};text-decoration:none;border-radius:12px">${E(b.label)}</a></td></tr></table>`;
+    const pri = b.style === 'primary', bg = pri ? tn.bg : C.surface, fg = pri ? tn.on : '#FFFFFF', bd = pri ? tn.bg2 : tn.link, grad = pri ? `background-image:linear-gradient(135deg,${tn.bg} 0%,${tn.bg2} 100%);` : '';
+    const main = lang === 'bn' && b.labelBn ? b.labelBn : b.label, sub = lang === 'both' && b.labelBn ? `<br><span style="font-size:13px;font-weight:600;color:${pri ? qvxMix(tn.on, tn.bg, 0.28) : C.soft}">${E(b.labelBn)}</span>` : '';
+    const txt = (b.icon ? E(b.icon) + '&nbsp; ' : '') + E(main) + sub;
+    return `<table role="presentation" class="qv-btnwrap" align="left" cellpadding="0" cellspacing="0" border="0" style="margin:0 12px 12px 0"><tr><td class="${pri ? 'qv-btn1' : 'qv-btn2'}" align="center" bgcolor="${bg}" style="background:${bg};${grad}border:1px solid ${bd};border-radius:14px;mso-padding-alt:15px 30px;box-shadow:${pri ? '0 8px 22px rgba(0,0,0,.35)' : 'none'}"><a class="qv-btn" href="${E(b.url)}" target="_blank" style="display:inline-block;padding:15px 30px;font-family:${F};font-size:16.5px;font-weight:800;line-height:1.35;color:${fg};text-decoration:none;border-radius:14px">${txt}</a></td></tr></table>`;
   };
   const clear = '<div style="clear:both;font-size:0;line-height:0;height:0">&nbsp;</div>';
+  const bl = (b) => (lang === 'bn' && b.labelBn ? b.labelBn : b.label + (lang === 'both' && b.labelBn ? ' · ' + b.labelBn : ''));
+
+  /* quick actions (data in QVX_ACTIONS) and an optional calendar link */
+  const acts = [];
+  if (S.actions !== false) {
+    const fill = (t) => String(t).replace(/\{ref\}/g, ref).replace(/\{title\}/g, one(title, 80));
+    for (const a of QVX_ACTIONS[S.kind] || []) {
+      let url = '';
+      if (a.link === 'place') {
+        const ln = String(S.body || qvxHtmlText(bodyB.h || '')).split('\n').find((l) => /📍|Place or link|স্থান/i.test(l) && /https?:\/\//i.test(l));
+        url = ln ? qvxUrl((ln.match(/https?:\/\/[^\s<>"')\]]+/) || [''])[0]) : '';
+      } else {
+        const m = fill(lang === 'en' ? a.msg[0] : a.msg[1]);
+        for (const v of a.via) {
+          if (v === 'wa' && supWa) { url = 'https://wa.me/' + supWa + '?text=' + encodeURIComponent(m); break; }
+          if (v === 'mail' && supMail) { url = 'mailto:' + supMail + '?subject=' + encodeURIComponent(supSubject) + '&body=' + encodeURIComponent(m); break; }
+        }
+      }
+      if (url) acts.push({ label: a.en, labelBn: a.bn, icon: a.icon, url, style: 'secondary' });
+    }
+    const cal = S.calendar && typeof S.calendar === 'object' ? S.calendar : null, t0 = cal ? Date.parse(cal.start) : NaN;
+    if (!isNaN(t0)) {
+      const t1 = Date.parse(cal.end) > t0 ? Date.parse(cal.end) : t0 + 3600000, f = (t) => new Date(t).toISOString().replace(/[-:]/g, '').replace(/\.\d+/, '');
+      const url = qvxUrl('https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(one(cal.title || title, 100)) + '&dates=' + f(t0) + '/' + f(t1) + (cal.location ? '&location=' + encodeURIComponent(one(cal.location, 160)) : '') + (ref ? '&details=' + encodeURIComponent('Ref. ' + ref) : ''));
+      if (url) acts.push({ label: 'Add to calendar', labelBn: 'ক্যালেন্ডারে যোগ করুন', icon: '🗓️', url, style: 'secondary' });
+    }
+  }
+  const actions = acts.filter((a, i) => !btns.some((b) => b.url === a.url) && acts.findIndex((x) => x.url === a.url) === i).slice(0, 3);
 
   /* highlight / callout */
   let co = null;
@@ -643,36 +706,35 @@ function qvxDispatch(spec) {
   const facts = (Array.isArray(S.facts) ? S.facts : []).slice(0, 8).filter((f) => f && f.label && f.value);
   const badges = (Array.isArray(S.badges) ? S.badges : []).slice(0, 3).filter((b) => b && b.label);
   const showHelp = S.help === true || (S.help !== false && V.help), help = showHelp && supBtns.length;
-  const footerLinks = (Array.isArray(S.footerLinks) && S.footerLinks.length ? S.footerLinks : btns.filter((b) => /^https?:/i.test(b.url))).map((l) => ({ label: one(l.label, 40), url: qvxUrl(l.url) })).filter((l) => l.label && /^https?:/i.test(l.url)).slice(0, 4);
+  const footerLinks = (Array.isArray(S.footerLinks) && S.footerLinks.length ? S.footerLinks : btns.filter((b) => /^https?:/i.test(b.url))).map((l) => ({ label: one(lang === 'bn' && l.labelBn ? l.labelBn : l.label, 40), url: qvxUrl(l.url) })).filter((l) => l.label && /^https?:/i.test(l.url)).slice(0, 4);
   const greetName = one(S.greeting, 120) || (who ? (lang === 'bn' ? `প্রিয় ${who},` : `Dear ${who},`) : '');
   const sign = V.sign, signLine = lang === 'en' ? sign[0] : lang === 'bn' ? sign[1] : sign[0] + ' · ' + sign[1];
   const summaryHtml = S.summary ? E(one(S.summary, 220)) : dual(V.tag[0], V.tag[1]), summaryTxt = S.summary ? one(S.summary, 220) : dualTxt(V.tag[0], V.tag[1]);
-  const px = 'padding-left:40px;padding-right:40px;', pill = (bg, fg, bd, inner) => `<span style="display:inline-block;margin:0 8px 8px 0;padding:6px 13px;border-radius:999px;background:${bg};border:1px solid ${bd};color:${fg};font-size:12px;line-height:1.4;font-weight:700;letter-spacing:.04em">${inner}</span>`;
+  const px = 'padding-left:40px;padding-right:40px;', pill = (bg, fg, bd, inner) => `<span style="display:inline-block;margin:0 8px 8px 0;padding:7px 14px;border-radius:999px;background:${bg};border:1px solid ${bd};color:${fg};font-size:12.5px;line-height:1.4;font-weight:700;letter-spacing:.04em">${inner}</span>`;
 
   /* rows of the details block */
   const metaRows = [];
-  if (inst) metaRows.push([lab('Recipient', 'প্রাপক'), `<span style="font-weight:700">${E(inst)}</span>`]);
+  if (inst) metaRows.push([lab('Recipient', 'প্রাপক'), `<span style="font-weight:800;font-size:17px;color:#FFFFFF">${E(inst)}</span>`]);
   metaRows.push([lab('Type', 'ধরন'), `${E(emoji)} <span style="font-weight:700">${E(typeLabel)}</span> &nbsp;<span class="qv-tint qv-ink" style="display:inline-block;padding:2px 10px;border-radius:999px;background:${pt.tint};border:1px solid ${pt.line};color:${pt.ink};font-size:12px;line-height:1.6;font-weight:700;white-space:nowrap"><span style="color:${pt.a}">●</span> ${E(prLabel)}</span>`]);
-  metaRows.push([lab('Issued', 'প্রকাশ'), `<span style="font-weight:700">${E(when)}</span>${ref ? `<br><span class="qv-m" style="font-family:Consolas,Menlo,monospace;font-size:13px;font-weight:600;color:${C.muted}">Ref. ${E(ref)}</span>` : ''}`]);
+  metaRows.push([lab('Sent', 'প্রেরণের সময়'), `<span style="font-weight:700">${E(when)}</span>${ref ? `<br><span class="qv-m" style="font-family:Consolas,Menlo,monospace;font-size:13px;font-weight:600;color:${C.muted}">Ref. ${E(ref)}</span>` : ''}`]);
   for (const f of facts) metaRows.push([lab(one(f.label, 30), one(f.labelBn || f.label, 30)), `<span style="font-weight:700">${E(one(f.value, 160))}</span>`]);
-  const metaHtml = metaRows.map((r, i) => `<tr><td class="qv-k qv-m qv-line" width="132" valign="top" style="padding:12px 12px 12px 0;${i < metaRows.length - 1 ? `border-bottom:1px solid ${C.line};` : ''}color:${C.faint}">${r[0]}</td><td class="qv-v qv-t qv-line" valign="top" style="padding:12px 0;${i < metaRows.length - 1 ? `border-bottom:1px solid ${C.line};` : ''}font-size:14.5px;line-height:1.65;color:${C.text}">${r[1]}</td></tr>`).join('');
+  const metaHtml = metaRows.map((r, i) => `<tr><td class="qv-k qv-m qv-line" width="132" valign="top" style="padding:14px 12px 14px 0;${i < metaRows.length - 1 ? `border-bottom:1px solid ${C.line};` : ''}color:${C.faint}">${r[0]}</td><td class="qv-v qv-t qv-line" valign="top" style="padding:14px 0;${i < metaRows.length - 1 ? `border-bottom:1px solid ${C.line};` : ''}font-size:15px;line-height:1.65;color:${C.text}">${r[1]}</td></tr>`).join('');
 
   /* ───── assemble the HTML ───── */
   const css = `body,table,td,a{-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}table,td{mso-table-lspace:0;mso-table-rspace:0}a{text-decoration:none}.qv-link{word-break:break-word}
-@media only screen and (max-width:620px){.qv-wrap{width:100%!important}.qv-px{padding-left:22px!important;padding-right:22px!important}.qv-h1{font-size:25px!important;line-height:1.4!important}.qv-btnwrap{float:none!important;width:100%!important;margin:0 0 12px 0!important}.qv-btn{display:block!important;text-align:center!important}.qv-k,.qv-v{display:block!important;width:100%!important}.qv-k{padding-bottom:0!important;border-bottom:0!important}.qv-stack{display:block!important;width:100%!important;text-align:left!important}}
-@media (prefers-color-scheme:dark){.qv-canvas{background:#05071A!important}.qv-card{background:#0F1636!important}.qv-surface{background:#131B42!important}.qv-t{color:#ECEFFB!important}.qv-m{color:#A9B3DA!important}.qv-line{border-color:#262F60!important}.qv-tint{background:#1A2250!important;border-color:#2C3870!important}.qv-ink{color:#ECEFFB!important}.qv-btn2{background:#0F1636!important}.qv-btn2 a{color:#E0E7FF!important}a.qv-link{color:#8FD8FF!important}}`;
+@media only screen and (max-width:620px){.qv-wrap{width:100%!important;border-radius:0!important}.qv-px{padding-left:22px!important;padding-right:22px!important}.qv-h1{font-size:26px!important;line-height:1.4!important}.qv-btnwrap{float:none!important;width:100%!important;margin:0 0 12px 0!important}.qv-btn{display:block!important;text-align:center!important}.qv-k,.qv-v{display:block!important;width:100%!important}.qv-k{padding-bottom:0!important;border-bottom:0!important}.qv-stack{display:block!important;width:100%!important;text-align:left!important}.qv-stack2{padding-top:6px!important}}`;
   const blocks = [];
 
-  blocks.push(`<tr><td style="font-size:0;line-height:0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td width="56%" height="5" bgcolor="${tn.a}" style="background:${tn.a};height:5px;font-size:0;line-height:0">&nbsp;</td><td width="28%" height="5" bgcolor="${C.cyan}" style="background:${C.cyan};height:5px;font-size:0;line-height:0">&nbsp;</td><td width="16%" height="5" bgcolor="${C.indigo}" style="background:${C.indigo};height:5px;font-size:0;line-height:0">&nbsp;</td></tr></table></td></tr>`);
-  blocks.push(`<tr><td class="qv-px" bgcolor="${C.night}" style="background:${C.night};padding:16px 40px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-stack" align="left" style="font-family:${F};font-size:18px;line-height:1.4;font-weight:800;color:#FFFFFF"><span style="color:${C.cyan}">◆</span>&nbsp;${E(brand)}</td><td class="qv-stack" align="right" style="font-family:${F};padding-top:0;font-size:10.5px;line-height:1.5;letter-spacing:.14em;text-transform:uppercase;font-weight:700;color:${C.cyan}">${E(cmd)}</td></tr></table></td></tr>`);
-  blocks.push(`<tr><td class="qv-px" bgcolor="#0B1030" style="background:#0B1030;background-image:linear-gradient(135deg,#0A0F2C 0%,#121A4A 58%,${tn.deep} 135%);${px}padding-top:34px;padding-bottom:36px;font-family:${F}">${pill(tn.bg, tn.on, tn.bg, `${E(emoji)}&nbsp; ${E(typeLabel)}`)}${pill('#0B1030', '#E6EAFB', '#3A4686', `<span style="color:${pt.a}">●</span>&nbsp; ${E(prLabel)}`)}${badges.map((b) => { const bt = qvxTone(qvxHex(b.color, '') || tn.a); return pill(bt.bg, bt.on, bt.bg, E(one(b.label, 30))); }).join('')}<h1 class="qv-h1" style="margin:12px 0 0;font-family:${F};font-size:29px;line-height:1.35;font-weight:800;color:#FFFFFF">${E(title)}</h1><p style="margin:14px 0 0;font-size:15px;line-height:1.75;color:${C.soft}">${summaryHtml}</p></td></tr>`);
-  blocks.push(`<tr><td class="qv-surface qv-px qv-line" bgcolor="${C.surface}" style="background:${C.surface};padding:6px 40px;border-bottom:1px solid ${C.line};font-family:${F}"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${metaHtml}</table></td></tr>`);
+  blocks.push(`<tr><td style="font-size:0;line-height:0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td width="50%" height="6" bgcolor="${tn.a}" style="background:${tn.a};height:6px;font-size:0;line-height:0">&nbsp;</td><td width="28%" height="6" bgcolor="${C.indigo}" style="background:${C.indigo};height:6px;font-size:0;line-height:0">&nbsp;</td><td width="22%" height="6" bgcolor="${C.cyan}" style="background:${C.cyan};height:6px;font-size:0;line-height:0">&nbsp;</td></tr></table></td></tr>`);
+  blocks.push(`<tr><td class="qv-px" bgcolor="${C.night}" style="background:${C.night};padding:18px 40px;border-bottom:1px solid ${C.line}"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-stack" align="left" style="font-family:${F};font-size:20px;line-height:1.4;font-weight:800;color:#FFFFFF"><span style="color:${C.cyan}">◆</span>&nbsp;${E(brand)}</td><td class="qv-stack qv-stack2" align="right" style="font-family:${F};font-size:10.5px;line-height:1.5;letter-spacing:.16em;text-transform:uppercase;font-weight:700;color:${C.cyan}">${E(cmd)}</td></tr></table></td></tr>`);
+  blocks.push(`<tr><td class="qv-px" bgcolor="#080D2A" style="background:#080D2A;background-image:linear-gradient(150deg,#070C26 0%,#0E1642 55%,${tn.deep} 150%);${px}padding-top:38px;padding-bottom:42px;font-family:${F}"><table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 22px"><tr><td width="64" height="64" align="center" valign="middle" bgcolor="${tn.tint}" style="background:${tn.tint};border:1px solid ${tn.line};border-radius:18px;width:64px;height:64px;font-size:30px;line-height:64px">${E(emoji)}</td></tr></table>${pill(tn.bg, tn.on, tn.bg2, `${E(typeLabel)}`)}${pill(pt.tint, '#F4F6FF', pt.line, `<span style="color:${pt.a}">●</span>&nbsp; ${E(prLabel)}`)}${badges.map((b) => { const bt = qvxTone(qvxHex(b.color, '') || tn.a); return pill(bt.bg, bt.on, bt.bg2, E(one(b.label, 30))); }).join('')}<h1 class="qv-h1" style="margin:14px 0 0;font-family:${F};font-size:32px;line-height:1.3;font-weight:800;color:#FFFFFF">${E(title)}</h1><table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 0"><tr><td width="56" height="4" bgcolor="${tn.a}" style="background:${tn.a};width:56px;height:4px;border-radius:4px;font-size:0;line-height:0">&nbsp;</td><td width="10" style="font-size:0;line-height:0">&nbsp;</td><td width="14" height="4" bgcolor="${C.cyan}" style="background:${C.cyan};width:14px;height:4px;border-radius:4px;font-size:0;line-height:0">&nbsp;</td></tr></table><p style="margin:18px 0 0;font-size:16.5px;line-height:1.75;color:${C.soft}">${summaryHtml}</p></td></tr>`);
+  blocks.push(`<tr><td class="qv-px" bgcolor="${C.card}" style="background:${C.card};padding:28px 40px 6px;font-family:${F}"><table role="presentation" class="qv-surface" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${C.surface}" style="background:${C.surface};border:1px solid ${C.line};border-radius:16px"><tr><td style="padding:4px 22px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${metaHtml}</table></td></tr></table></td></tr>`);
 
   /* body card */
   const inner = [];
-  if (greetName) inner.push(`<p class="qv-t" style="margin:0 0 20px;font-size:18px;line-height:1.5;font-weight:700;color:${C.text}">${E(greetName)}</p>`);
+  if (greetName) inner.push(`<p class="qv-t" style="margin:0 0 22px;font-size:20px;line-height:1.5;font-weight:800;color:#FFFFFF">${E(greetName)}</p>`);
   inner.push(bodyB.h || '');
-  if (co) inner.push(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-tint" bgcolor="${co.tone.tint}" style="background:${co.tone.tint};border:1px solid ${co.tone.line};border-left:5px solid ${co.tone.a};border-radius:10px;padding:18px 20px"><p class="qv-ink" style="margin:0;font-size:12px;line-height:1.5;letter-spacing:.08em;text-transform:uppercase;font-weight:800;color:${co.tone.ink}">${E(co.emoji)}&nbsp; ${E(co.title)}</p><p class="qv-ink" style="margin:6px 0 0;font-size:15.5px;line-height:1.75;color:${co.tone.ink}">${co.html}</p></td></tr></table>${qvxGap(24)}`);
+  if (co) inner.push(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-tint" bgcolor="${co.tone.tint}" style="background:${co.tone.tint};border:1px solid ${co.tone.line};border-left:5px solid ${co.tone.a};border-radius:12px;padding:20px 22px"><p style="margin:0;font-size:12.5px;line-height:1.5;letter-spacing:.08em;text-transform:uppercase;font-weight:800;color:${co.tone.link}">${E(co.emoji)}&nbsp; ${E(co.title)}</p><p class="qv-ink" style="margin:8px 0 0;font-size:16.5px;line-height:1.75;color:${co.tone.ink}">${co.html}</p></td></tr></table>${qvxGap(24)}`);
   for (const c of sections) {
     const sb = qvxBlocks([String(c.body || '').trim(), ...(c.items && c.items.length ? [c.items.map((i) => '- ' + one(i, 240)).join('\n')] : [])].filter(Boolean).join('\n\n'), tn);
     c._t = sb.t;
@@ -684,13 +746,14 @@ function qvxDispatch(spec) {
   if (btns.length) {
     const main = btns.filter((b) => b.style !== 'link'), links = btns.filter((b) => b.style === 'link'), p0 = main[0];
     inner.push(`<div style="padding-top:6px">${main.map(button).join('')}${clear}</div>`);
-    if (p0 && /^https?:/i.test(p0.url)) inner.push(`<p class="qv-m" style="margin:4px 0 0;font-size:12.5px;line-height:1.7;color:${C.faint};word-break:break-all">${qvxT(lang, 'Button not working? Copy this link', 'বাটন কাজ না করলে লিংকটি কপি করুন')}: <a class="qv-link" href="${E(p0.url)}" target="_blank" style="color:${tn.link};text-decoration:underline">${E(qvxClip(p0.url.replace(/^https?:\/\//i, ''), 64))}</a></p>`);
+    if (p0 && /^https?:/i.test(p0.url)) inner.push(`<p class="qv-m" style="margin:4px 0 0;font-size:13px;line-height:1.8;color:${C.faint};word-break:break-all">${dual('Button not working? Copy and open this link in your browser.', 'বাটন কাজ না করলে লিংকটি কপি করে ব্রাউজারে খুলুন।')}<br><a class="qv-link" href="${E(p0.url)}" target="_blank" style="color:${tn.link};text-decoration:underline">${E(qvxClip(p0.url.replace(/^https?:\/\//i, ''), 64))}</a></p>`);
     for (const l of links) inner.push(`<p style="margin:10px 0 0;font-size:15px;line-height:1.6"><a class="qv-link" href="${E(l.url)}" target="_blank" style="color:${tn.link};font-weight:700;text-decoration:underline">${E(l.label)} →</a></p>`);
     inner.push(qvxGap(14));
   }
-  if (help) inner.push(`${qvxGap(8)}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-surface qv-line" bgcolor="${C.surface}" style="background:${C.surface};border:1px solid ${C.line};border-radius:12px;padding:18px 20px 8px"><p class="qv-t" style="margin:0 0 4px;font-size:16px;line-height:1.5;font-weight:800;color:${C.text}">🛟&nbsp; ${E(qvxT(lang, 'Need a hand?', 'সহায়তা লাগবে?'))}</p><p class="qv-m" style="margin:0 0 14px;font-size:14.5px;line-height:1.7;color:${C.muted}">${E(qvxT(lang, 'Our team is one message away.', 'আমাদের টিম এক বার্তার দূরত্বে।'))}</p>${supBtns.map((b) => button({ ...b, style: 'secondary' })).join('')}${clear}</td></tr></table>${qvxGap(14)}`);
-  inner.push(`<p class="qv-m" style="margin:22px 0 0;font-size:15px;line-height:1.75;color:${C.muted}">${E(signLine)},<br><strong class="qv-t" style="font-size:16px;color:${C.text}">QVMPXT Core High-Command</strong><br><span style="font-size:13.5px">${E(brand)}${byQv ? ' · QVMPXT' : ''}</span></p>`);
-  blocks.push(`<tr><td class="qv-card qv-px qv-t" bgcolor="${C.card}" style="background:${C.card};${px}padding-top:36px;padding-bottom:38px;font-family:${F};font-size:16px;line-height:1.75;color:${C.text}">${inner.join('')}</td></tr>`);
+  if (actions.length) inner.push(`${qvxGap(6)}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-surface qv-line" bgcolor="${C.surface}" style="background:${C.surface};border:1px solid ${C.line};border-radius:16px;padding:22px 22px 10px"><p style="margin:0 0 14px;font-size:12.5px;line-height:1.5;letter-spacing:.08em;text-transform:uppercase;font-weight:800;color:${tn.link}">⚡&nbsp; ${E(qvxT(lang, 'Quick actions', 'দ্রুত করণীয়'))}</p>${actions.map(button).join('')}${clear}</td></tr></table>${qvxGap(14)}`);
+  if (help) inner.push(`${qvxGap(8)}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-surface qv-line" bgcolor="${C.surface}" style="background:${C.surface};border:1px solid ${C.line};border-radius:16px;padding:22px 22px 10px"><p class="qv-t" style="margin:0 0 6px;font-size:17px;line-height:1.5;font-weight:800;color:#FFFFFF">🛟&nbsp; ${E(qvxT(lang, 'Need a hand?', 'সহায়তা লাগবে?'))}</p><p class="qv-m" style="margin:0 0 16px;font-size:14.5px;line-height:1.75;color:${C.muted}">${dual('Our team is just one message away.', 'আমরা আছি আপনার পাশে—একটি বার্তা পাঠালেই হবে।')}</p>${supBtns.map((b) => button({ ...b, style: 'secondary' })).join('')}${clear}</td></tr></table>${qvxGap(14)}`);
+  inner.push(`${qvxGap(12)}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-line" height="1" style="border-top:1px solid ${C.line};font-size:0;line-height:0">&nbsp;</td></tr></table><p class="qv-m" style="margin:22px 0 0;font-size:15.5px;line-height:1.8;color:${C.muted}">${E(signLine)},<br><strong class="qv-t" style="font-size:17px;color:#FFFFFF">QVMPXT Core High-Command</strong><br><span style="font-size:14px;color:${C.faint}">${E(brand)}${byQv ? ' · QVMPXT' : ''}</span></p>`);
+  blocks.push(`<tr><td class="qv-card qv-px qv-t" bgcolor="${C.card}" style="background:${C.card};${px}padding-top:34px;padding-bottom:42px;font-family:${F};font-size:17px;line-height:1.8;color:${C.text}">${inner.join('')}</td></tr>`);
 
   /* footer */
   const foot = [];
@@ -700,9 +763,9 @@ function qvxDispatch(spec) {
   if (footerLinks.length) foot.push(`<p style="margin:18px 0 0;font-size:14px;line-height:2">${footerLinks.map((l) => `<a href="${E(l.url)}" target="_blank" style="color:${C.cyan};text-decoration:underline">${E(l.label)}</a>`).join('&nbsp;&nbsp;·&nbsp;&nbsp;')}</p>`);
   if (supBtns.length) foot.push(`<p style="margin:${footerLinks.length ? 2 : 18}px 0 0;font-size:13.5px;line-height:1.9;color:${C.soft}">${E(L1('Support', 'সহায়তা'))}: ${supBtns.map((b, i) => `<a href="${E(b.url)}" target="_blank" style="color:${C.cyan};text-decoration:underline">${E(i === 0 && supMail ? supMail : b.label + (supWa ? ' +' + supWa : ''))}</a>`).join('&nbsp;&nbsp;·&nbsp;&nbsp;')}</p>`);
   foot.push(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td height="1" style="border-top:1px solid #1E2755;font-size:0;line-height:0;padding-top:0">&nbsp;</td></tr></table>`);
-  foot.push(`<p style="margin:14px 0 0;font-size:13px;line-height:1.75;color:${C.soft}">${S.footerNote ? E(one(S.footerNote, 300)) + '<br>' : ''}${dual('If you did not expect this email you can safely ignore it.', 'এই ইমেইলটি আপনার প্রত্যাশিত না হলে নিশ্চিন্তে উপেক্ষা করতে পারেন।')}</p>`);
+  foot.push(`<p style="margin:14px 0 0;font-size:13px;line-height:1.75;color:${C.soft}">${S.footerNote ? E(one(S.footerNote, 300)) + '<br>' : ''}${dual('If you did not expect this email you can safely ignore it.', 'এই ইমেইলটি আপনার কাছে অপ্রত্যাশিত হলে নির্দ্বিধায় উপেক্ষা করুন।')}</p>`);
   foot.push(`<p style="margin:12px 0 0;font-size:12px;line-height:1.8;color:${C.dim}">${ref ? `Ref. ${E(ref)} · ` : ''}${E(when)}<br>${to ? `${E(L1('Sent to', 'প্রাপক'))}: ${E(to)}<br>` : ''}${E(L1('Sent by', 'প্রেরক'))} ${E(brand)} · QVMPXT Core High-Command · © ${year} QVMPXT</p>`);
-  blocks.push(`<tr><td class="qv-px" bgcolor="${C.night}" style="background:${C.night};${px}padding-top:30px;padding-bottom:32px;font-family:${F};color:${C.soft}">${foot.join('')}</td></tr>`);
+  blocks.push(`<tr><td class="qv-px" bgcolor="${C.night}" style="background:${C.night};border-top:1px solid ${C.line};${px}padding-top:32px;padding-bottom:34px;font-family:${F};color:${C.soft}">${foot.join('')}</td></tr>`);
 
   const html = `<!DOCTYPE html>
 <html lang="${lang === 'en' ? 'en' : 'bn'}" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
@@ -712,8 +775,8 @@ function qvxDispatch(spec) {
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="x-apple-disable-message-reformatting">
 <meta name="format-detection" content="telephone=no,address=no,email=no,date=no,url=no">
-<meta name="color-scheme" content="light dark">
-<meta name="supported-color-schemes" content="light dark">
+<meta name="color-scheme" content="dark">
+<meta name="supported-color-schemes" content="dark">
 <title>${E(title)}</title>
 <!--[if mso]><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->
 <style>${css}</style>
@@ -722,7 +785,7 @@ function qvxDispatch(spec) {
 <div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all">${E(pre)}${'&zwnj;&nbsp;'.repeat(40)}</div>
 <table role="presentation" class="qv-canvas" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${C.canvas}" style="background:${C.canvas}"><tr><td align="center" style="padding:28px 12px">
 <!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
-<table role="presentation" class="qv-wrap" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;border-collapse:separate;border-radius:18px;overflow:hidden;box-shadow:0 8px 30px rgba(10,15,44,.14)">
+<table role="presentation" class="qv-wrap" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;border-collapse:separate;border-radius:18px;overflow:hidden;border:1px solid ${C.line};box-shadow:0 18px 60px rgba(0,0,0,.55)">
 ${blocks.join('\n')}
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
@@ -735,7 +798,7 @@ ${blocks.join('\n')}
   T.push((byQv ? brand.toUpperCase() + ' · ' : '') + 'QVMPXT CORE HIGH-COMMAND', rule);
   T.push(`${emoji} ${typeLabel.toUpperCase()}  |  ${L1('Priority', 'অগ্রাধিকার')}: ${prTxt}`, '', title.toUpperCase(), summaryTxt, '');
   if (inst) T.push(`${L1('Recipient', 'প্রাপক')}: ${inst}`);
-  T.push(`${L1('Type', 'ধরন')}: ${typeLabel}`, `${L1('Issued', 'প্রকাশ')}: ${when}`);
+  T.push(`${L1('Type', 'ধরন')}: ${typeLabel}`, `${L1('Sent', 'প্রেরণের সময়')}: ${when}`);
   if (ref) T.push(`${L1('Reference', 'রেফারেন্স')}: ${ref}`);
   for (const f of facts) T.push(`${one(f.label, 30)}: ${one(f.value, 160)}`);
   T.push(thin, '');
@@ -744,13 +807,14 @@ ${blocks.join('\n')}
   if (co) T.push(`${co.emoji} ${co.title.toUpperCase()}`, co.text, '');
   for (const c of sections) T.push(`${c.emoji ? one(c.emoji, 8) + ' ' : ''}${one(c.title, 80)}`, c._t || '', '');
   if (steps.length) T.push(one(S.stepsTitle, 80) || qvxT(lang, 'Getting started', 'শুরু করুন'), ...steps.map((s, i) => `${i + 1}. ${qvxPlainInline(s)}`), '');
-  if (btns.length) T.push(...btns.map((b) => `${b.label}:\n${b.url}`), '');
-  if (help) T.push(`${L1('Need a hand?', 'সহায়তা লাগবে?')} ${L1('Our team is one message away.', 'আমাদের টিম এক বার্তার দূরত্বে।')}`, ...[supMail && `Email: ${supMail}`, supWa && `WhatsApp: +${supWa}`].filter(Boolean), '');
+  if (btns.length) T.push(...btns.map((b) => `${bl(b)}:\n${b.url}`), '');
+  if (actions.length) T.push(qvxT(lang, 'Quick actions', 'দ্রুত করণীয়'), ...actions.map((b) => `${bl(b)}:\n${b.url}`), '');
+  if (help) T.push(`${L1('Need a hand?', 'সহায়তা লাগবে?')} ${L1('Our team is just one message away.', 'আমরা আছি আপনার পাশে—একটি বার্তা পাঠালেই হবে।')}`, ...[supMail && `Email: ${supMail}`, supWa && `WhatsApp: +${supWa}`].filter(Boolean), '');
   T.push(`${signLine},`, 'QVMPXT Core High-Command', brand + (byQv ? ' · QVMPXT' : ''), '', thin);
   if (S.tagline) T.push(one(S.tagline, 120));
   if (supBtns.length) T.push(`${L1('Support', 'সহায়তা')}: ${[supMail, supWa && 'WhatsApp +' + supWa].filter(Boolean).join(' · ')}`);
   if (S.footerNote) T.push(one(S.footerNote, 300));
-  T.push(dualTxt('If you did not expect this email you can safely ignore it.', 'এই ইমেইলটি আপনার প্রত্যাশিত না হলে নিশ্চিন্তে উপেক্ষা করতে পারেন।'));
+  T.push(dualTxt('If you did not expect this email you can safely ignore it.', 'এই ইমেইলটি আপনার কাছে অপ্রত্যাশিত হলে নির্দ্বিধায় উপেক্ষা করুন।'));
   T.push([ref && 'Ref. ' + ref, when].filter(Boolean).join(' · '), `${L1('Sent by', 'প্রেরক')} ${brand} · QVMPXT Core High-Command · © ${year} QVMPXT`);
   const text = T.join('\n').replace(/\n{3,}/g, '\n\n').trim();
   return { html, text, preheader: pre, variant: vk };
@@ -3086,7 +3150,8 @@ async function fdCommand(env, req, ctx, url, key, m, path, b) {
     const tk = fdKind(b.kind), tm = FD_MSG_META[tk];   // optional "kind" previews any of the templates
     const tmail = qvxDispatch({ kind: tk, sender: brand, title: 'ইমেইল পরীক্ষা সফল', label: tm.label, labelBn: tm.bn, emoji: tm.emoji, color: tm.color, urgent: !!tm.urgent, to, institution: 'Control Room', greeting: 'Hello,', ref: rid(6), at: Date.now(),
       body: `কন্ট্রোল রুম থেকে পাঠানো পরীক্ষামূলক ইমেইল। সময়: ${when}\n\nনতুন ডিজাইনের এই অংশগুলো যাচাই করুন:\n- ব্যান্ড, ব্যাজ ও তথ্যের ঘর\n- অনুচ্ছেদ ও তালিকার ব্যবধান\n- বাটন ও ফুটার\n\nসবকিছু ঠিকঠাক দেখালে ইমেইল ডেলিভারি সম্পূর্ণ সফল।`,
-      buttons: [{ label: brand + ' Control Room', url: baseOf(env, url), style: 'primary' }] });
+      buttons: [{ label: 'Open Control Room', labelBn: 'কন্ট্রোল রুম খুলুন', url: baseOf(env, url), style: 'primary' }],
+      support: { email: String(env.SUPPORT_EMAIL || env.OWNER_EMAIL || FOUNDER_EMAIL || ''), whatsapp: String(env.SUPPORT_WHATSAPP || FOUNDER_WA || '') }, tagline: /classs?phera/i.test(brand) ? QVX_TAG : '' });
     const r = await mailDeliver(env, to, `[${brand}] ইমেইল পরীক্ষা · ${when}`, tmail.html, tmail.text);
     await fdAudit(env, req, 'email.test', to, r.ok ? 'sent via ' + r.via : r.why.slice(0, 120), '');
     return json({ ok: true, sent: r.ok, via: r.via, why: r.why, fix: r.fix, attempts: r.attempts, config: mailConfig(env) });
@@ -3096,7 +3161,14 @@ async function fdCommand(env, req, ctx, url, key, m, path, b) {
     if (!emailOk(to)) return fail(400, 'ইমেইল ঠিকানাটি সঠিক নয়');
     if (!subject || subject.length > 300) return fail(400, 'বিষয় (subject) লিখুন, সর্বোচ্চ ৩০০ অক্ষর');
     if (!text.trim() || text.length > 50000) return fail(400, 'বার্তা লিখুন');
-    const r = await mailDeliver(env, to, subject, `<div style="font-family:system-ui,sans-serif;line-height:1.6;white-space:pre-wrap">${esc(text)}</div>`);
+    // the same dispatch template as every other mail; a plain text only (old callers) is split into sender, title and body
+    const k = Object.prototype.hasOwnProperty.call(FD_MSG_META, b.kind) ? b.kind : 'notice', km = FD_MSG_META[k], parts = text.replace(/\r\n?/g, '\n').split('\n');
+    const pr = b.project ? await fdOne(env, 'SELECT id,name,url FROM founder_projects WHERE id=?', fdStr(b.project, 60)) : null, lnk = pr && fdApp(env, pr);
+    const sender = fdStr(b.sender, 40) || (pr && fdStr(pr.name, 40)) || 'QVMPXT', ttl = fdStr(b.title, 160) || (parts.length > 2 && parts[1].trim()) || subject, bdy = String(b.body || '').trim() ? String(b.body).slice(0, 20000) : parts.length > 2 ? parts.slice(2).join('\n').trim() || text : text;
+    const qm = qvxDispatch({ kind: k, sender, title: ttl, body: bdy, label: km.label, labelBn: km.bn, emoji: km.emoji, color: km.color, urgent: !!km.urgent, to, ref: rid(6), at: Date.now(),
+      support: { email: String(env.SUPPORT_EMAIL || env.OWNER_EMAIL || FOUNDER_EMAIL || ''), whatsapp: String(env.SUPPORT_WHATSAPP || FOUNDER_WA || '') }, tagline: /classs?phera/i.test(sender) ? QVX_TAG : '',
+      buttons: lnk ? [{ ...qvxAppLabel(k, pr.name), url: lnk.base, style: 'primary' }] : [] });
+    const r = await mailDeliver(env, to, subject, qm.html, qm.text);
     if (!r.ok) return json({ ok: false, error: r.why, fix: r.fix, attempts: r.attempts });
     await fdAudit(env, req, 'email.send', to.slice(0, 120), subject.slice(0, 120), '');
     return json({ ok: true, via: r.via });
@@ -3154,7 +3226,8 @@ async function fdCommand(env, req, ctx, url, key, m, path, b) {
       support: { email: String(env.SUPPORT_EMAIL || env.OWNER_EMAIL || FOUNDER_EMAIL || ''), whatsapp: String(env.SUPPORT_WHATSAPP || FOUNDER_WA || '') }, tagline: /classs?phera/i.test(sender) ? QVX_TAG : '' };
     // one mail to one address, with the result kept for the delivery report
     const mailOne = async (name, to, who, btnUrl, btnText, more = {}) => {
-      const buttons = [btnUrl && { label: btnText, url: btnUrl, style: 'primary' }, more.altUrl && { label: more.altText, url: more.altUrl, style: 'secondary' }].filter(Boolean).concat(qvExt.buttons || []).slice(0, 4);
+      const bt = (v) => (v && typeof v === 'object' ? v : { label: v }), p1 = bt(btnText), p2 = bt(more.altText);
+      const buttons = [btnUrl && { label: p1.label, labelBn: p1.labelBn, url: btnUrl, style: 'primary' }, more.altUrl && { label: p2.label, labelBn: p2.labelBn, url: more.altUrl, style: 'secondary' }].filter(Boolean).concat(qvExt.buttons || []).slice(0, 4);
       const qm = qvxDispatch({ ...qvSpec, recipient: who, institution: more.institution || who, to, buttons });
       const r = await mailDeliver(env, to, subjectLine, qm.html, qm.text);
       rec.push({ name, to, ok: r.ok, via: r.via, why: r.why, fix: r.fix });
@@ -3177,7 +3250,7 @@ async function fdCommand(env, req, ctx, url, key, m, path, b) {
         tried++;
         // an email-only message is not in any inbox, so no button may point there; with an app link and a push, the inbox is offered as the second button
         const inbox = wantPush ? `${base}/inbox#t=${await fdInboxToken(env, r.id, secret, r.ver || '')}` : '', btn = link ? link.base : inbox;
-        if (await mailOne(r.name, r.email, r.name, btn, link ? sender + ' অ্যাপ খুলুন' : 'অফিসিয়াল ইনবক্স খুলুন', link && inbox ? { altUrl: inbox, altText: 'অফিসিয়াল ইনবক্সে বার্তাটি দেখুন' } : {})) mails++;
+        if (await mailOne(r.name, r.email, r.name, btn, link ? qvxAppLabel(kind, pr.name) : { label: 'Open the official inbox', labelBn: 'অফিসিয়াল ইনবক্স খুলুন' }, link && inbox ? { altUrl: inbox, altText: { label: 'Read it in the official inbox', labelBn: 'অফিসিয়াল ইনবক্সে বার্তাটি দেখুন' } } : {})) mails++;
       }
     }
     let app = null;
@@ -3195,7 +3268,7 @@ async function fdCommand(env, req, ctx, url, key, m, path, b) {
       if (box && !+box.mail) {
         const tried = new Set(rec.map((x) => x.to.toLowerCase()));
         const orgRow = await fdOne(env, 'SELECT name FROM founder_orgs WHERE project=?1 AND (id=?2 OR external_id=?2) LIMIT 1', project, target), orgName = (orgRow && orgRow.name) || '';
-        for (const c of (box.contacts || []).filter((x) => x && emailOk(x.mail) && !tried.has(String(x.mail).toLowerCase())).slice(0, 5)) if (await mailOne('অ্যাডমিন', c.mail, 'Administrator', link.base, sender + ' অ্যাপ খুলুন', { institution: orgName })) mails++;
+        for (const c of (box.contacts || []).filter((x) => x && emailOk(x.mail) && !tried.has(String(x.mail).toLowerCase())).slice(0, 5)) if (await mailOne('অ্যাডমিন', c.mail, 'Administrator', link.base, qvxAppLabel(kind, pr.name), { institution: orgName })) mails++;
         if (mails && app && app.box) { app.box.mail = mails; app.box.mailReady = true; app.box.mailWhy = ''; }
       }
     }
