@@ -2292,14 +2292,87 @@ sec("list","Most active attackers · 24h")+`<div class="fm-card fm-glass xl-sc">
 sec("shield","Blocked IPs")+`<div class="fm-card fm-glass xl-sc">${(T.blocks||[]).length?`<table><tr><th>IP</th><th>Scope</th><th>Reason</th><th>Since</th><th></th></tr>${T.blocks.map(x=>`<tr><td><code>${E(x.ip)}</code></td><td>${x.project==="*"?"All projects":E(x.project)}</td><td>${E(x.reason||"—")}</td><td>${dt(x.at)}</td><td><button class="fm-btn sm" type="button" data-fm="thr_unb" data-ip="${E(x.ip)}" data-p="${E(x.project)}">Unblock</button></td></tr>`).join("")}</table>`:`<div class="fm-sub">No IP is blocked.</div>`}</div>`}
 async function threatLoad(q,f){const T=await pull("thr","/threats",f);if(q!==FM.seq)return;out(threatHTML(T));clearInterval(FM.lt);FM.lt=setInterval(async()=>{if(FM.view!=="threat"||MO.el||document.hidden){if(FM.view!=="threat")clearInterval(FM.lt);return}try{const t=await pull("thr","/threats",true);if(FM.view==="threat"&&!MO.el)out(threatHTML(t))}catch{}},15000)}
 const thrReload=async()=>{FM.data.thr=null;FM.data.live=null;if(FM.view==="threat"){const T=await pull("thr","/threats",true);out(threatHTML(T))}};
-/* ---- 4. messages ---- */
-function msgHTML(P,M,pre){pre=pre||{};const orgs=instList();return head("High-Command Messages","অফিসিয়াল বার্তা","Send an official, sealed message straight to an institution or user dashboard.")+
-`<div class="fm-card fm-glass"><span class="xl-seal">${ic("crown")}QVMPXT Core High-Command</span><form data-fm-form="msg" novalidate style="margin-top:12px"><div class="fm-row2"><div><label class="fm-lb" for="fm-mp">Project<em>প্রজেক্ট</em></label><select class="fm-in" id="fm-mp">${P.map(p=>`<option value="${E(p.id)}" ${pre.project===p.id?"selected":""}>${E(p.name)}</option>`).join("")}</select></div><div><label class="fm-lb" for="fm-mk">Message type<em>ধরন</em></label><select class="fm-in" id="fm-mk">${Object.entries(KINDS).map(([k,v])=>`<option value="${k}" ${pre.kind===k?"selected":""}>${v}</option>`).join("")}</select></div></div>
-<label class="fm-lb" for="fm-mt">Recipient<em>প্রাপক</em></label><input class="fm-in" id="fm-mt" list="fm-ml" maxlength="80" value="${E(pre.target||"*")}" placeholder="* = everyone, or institution / user ID"><datalist id="fm-ml"><option value="*">Everyone</option>${orgs.filter(o=>o.externalId).map(o=>`<option value="${E(o.externalId)}">${E(o.name)}</option>`).join("")}</datalist>
-<label class="fm-lb" for="fm-mh">Title<em>শিরোনাম</em></label><input class="fm-in" id="fm-mh" maxlength="120" value="${E(pre.title||"")}"><label class="fm-lb" for="fm-mb">Message<em>বার্তা</em></label><textarea class="fm-in" id="fm-mb" rows="5" maxlength="2000"></textarea>
-<label style="display:flex;gap:8px;align-items:center;margin-top:10px;font-size:13.5px"><input type="checkbox" id="fm-me"> Also send by email (if an email is on file)</label><div class="fm-mf"><button class="fm-btn gold" type="submit">${ic("send")}Send official message</button></div></form></div>`+
-sec("list","Sent messages")+`<div class="fm-card fm-glass xl-sc">${(M.messages||[]).length?`<table><tr><th>When</th><th>Type</th><th>Project → To</th><th>Title</th></tr>${M.messages.map(x=>`<tr><td>${dtm(x.at)}</td><td>${pill(x.kind==="warning"?"bad":x.kind==="payment"?"warn":x.kind==="appreciation"?"ok":"info",KINDS[x.kind]||x.kind)}</td><td>${E(x.project)} → ${x.target==="*"?"Everyone":E(x.target)}</td><td>${E(x.title)}</td></tr>`).join("")}</table>`:`<div class="fm-sub">No message sent yet.</div>`}</div>`}
-async function msgLoad(q,f,pre){const[p,m,i]=await Promise.allSettled([pull("proj","/projects",f),pull("msgs","/messages",true),pull("inst","/classphera/institutions",f)]);if(q!==FM.seq)return;if(p.status==="rejected")throw p.reason;out(msgHTML(p.value.projects||[],m.status==="fulfilled"?m.value:{},pre))}
+/* ---- 4. messages: 11 official kinds, live push preview, reach, private inbox links, delivery receipts ---- */
+const QM={
+notice:["📢","Official Notice","অফিসিয়াল নোটিশ","#6366F1","গুরুত্বপূর্ণ অফিসিয়াল নোটিশ","প্রিয় প্রতিষ্ঠান,\nআপনাদের জন্য একটি গুরুত্বপূর্ণ নোটিশ রয়েছে। অনুগ্রহ করে মনোযোগ দিয়ে পড়ুন।\n\nধন্যবাদ।","An important official notice","Dear institution,\nWe have an important notice for you. Please read it carefully.\n\nThank you."],
+payment:["💳","Payment Reminder","পেমেন্ট রিমাইন্ডার","#F59E0B","পেমেন্ট স্মরণিকা","প্রিয় প্রতিষ্ঠান,\nআপনাদের সাবস্ক্রিপশন পেমেন্টের বিষয়টি স্মরণ করিয়ে দিচ্ছি। নিরবচ্ছিন্ন সেবার জন্য অনুগ্রহ করে সময়মতো পরিশোধ করুন। ইতিমধ্যে পরিশোধ করে থাকলে এই বার্তাটি উপেক্ষা করুন।","A friendly payment reminder","Dear institution,\nThis is a reminder about your subscription payment. Please pay on time to keep your service uninterrupted. If you have already paid, please ignore this message."],
+appreciation:["🌟","Appreciation & Praise","বিশেষ প্রশংসা","#10B981","আপনাদের অসাধারণ কাজের প্রশংসা","প্রিয় প্রতিষ্ঠান,\nআপনাদের নিষ্ঠা ও চমৎকার পরিচালনা সত্যিই প্রশংসার যোগ্য। এই ধারা অব্যাহত থাকুক।","Your excellent work deserves praise","Dear institution,\nYour dedication and excellent management truly deserve praise. Keep up the great work."],
+warning:["🚨","Red Warning","জরুরি সতর্কবার্তা","#F43F5E","জরুরি সতর্কবার্তা: দ্রুত ব্যবস্থা নিন","প্রিয় প্রতিষ্ঠান,\nআপনাদের অ্যাকাউন্টে এমন একটি বিষয় রয়েছে যেখানে দ্রুত ব্যবস্থা নেওয়া প্রয়োজন। অনুগ্রহ করে অবিলম্বে আমাদের সাথে যোগাযোগ করুন।","Urgent warning: action required","Dear institution,\nThere is a matter on your account that needs prompt action. Please contact us immediately."],
+gift:["🎁","Special Gift","বিশেষ উপহার","#EC4899","আপনাদের জন্য একটি বিশেষ উপহার","প্রিয় প্রতিষ্ঠান,\nআমাদের সাথে থাকার জন্য কৃতজ্ঞতাস্বরূপ আমরা আপনাদের উপরে উল্লেখিত উপহারটি দিচ্ছি।","A special gift for you","Dear institution,\nAs a thank you for being with us, we are giving you the gift described above."],
+greeting:["💐","Warm Greetings","শুভেচ্ছা বার্তা","#14B8A6","আন্তরিক শুভেচ্ছা","প্রিয় প্রতিষ্ঠান,\nআপনাদের শিক্ষক, শিক্ষার্থী ও সংশ্লিষ্ট সকলকে আন্তরিক শুভেচ্ছা। আপনাদের দিনটি সুন্দর হোক।","Warm greetings","Dear institution,\nWarm greetings to your teachers, students and everyone with you. Have a wonderful day."],
+congrats:["🎉","Congratulations","অভিনন্দন","#8B5CF6","আন্তরিক অভিনন্দন!","প্রিয় প্রতিষ্ঠান,\nআপনাদের এই অর্জনে আমরা আনন্দিত ও গর্বিত। আন্তরিক অভিনন্দন!","Congratulations!","Dear institution,\nWe are delighted and proud of your achievement. Heartfelt congratulations!"],
+festival:["🌙","Festival Wishes","উৎসবের শুভেচ্ছা","#EAB308","উৎসবের আন্তরিক শুভেচ্ছা","প্রিয় প্রতিষ্ঠান,\nউৎসবের এই আনন্দঘন সময়ে আপনাদের ও আপনাদের পরিবারের সুখ, শান্তি ও সমৃদ্ধি কামনা করছি।","Festive greetings","Dear institution,\nIn this joyful season we wish you and your families happiness, peace and prosperity."],
+update:["🚀","Product Update","নতুন আপডেট","#06B6D4","নতুন ফিচার ও আপডেট","প্রিয় প্রতিষ্ঠান,\nআপনাদের কাজ আরও সহজ করতে নতুন আপডেট এসেছে। অ্যাপ খুলে দেখে নিন।","New features and updates","Dear institution,\nA new update is here to make your work easier. Open the app to take a look."],
+offer:["🏷️","Exclusive Offer","বিশেষ অফার","#F97316","শুধু আপনাদের জন্য বিশেষ অফার","প্রিয় প্রতিষ্ঠান,\nআপনাদের জন্য উপরে উল্লেখিত বিশেষ অফারটি রয়েছে। প্রশ্ন থাকলে আমাদের সাথে যোগাযোগ করুন।","An exclusive offer for you","Dear institution,\nThe exclusive offer described above is for you. Contact us with any question."],
+invitation:["💌","Invitation","আমন্ত্রণ","#3B82F6","আপনাদের সাদর আমন্ত্রণ","প্রিয় প্রতিষ্ঠান,\nউপরে উল্লেখিত আয়োজনে অংশ নিতে আপনাদের সাদর আমন্ত্রণ জানাচ্ছি।","You are warmly invited","Dear institution,\nWe warmly invite you to join the event described above."]};
+Object.entries(QM).forEach(([k,v])=>KINDS[k]=v[1]);
+const qm=k=>QM[k]||QM.notice,qmLink=t=>location.origin+"/inbox#t="+t;
+const qmCss=document.createElement("style");qmCss.textContent=`
+#fm-root .qm-types{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(46%,150px),1fr));gap:8px;margin-top:6px}
+#fm-root .qm-type{display:flex;gap:9px;align-items:center;text-align:start;min-height:58px;padding:9px 10px;border-radius:14px;border:1px solid var(--fbd);background:rgba(9,13,22,.6);color:var(--ftx);font:inherit;cursor:pointer;min-width:0;transition:border-color .2s,transform .15s}
+#fm-root .qm-type:active{transform:scale(.97)}#fm-root .qm-type i{flex:0 0 36px;height:36px;border-radius:11px;display:grid;place-items:center;font-style:normal;font-size:19px;background:color-mix(in srgb,var(--c) 22%,transparent)}
+#fm-root .qm-type b{display:block;font-size:13px;line-height:1.35}#fm-root .qm-type small{display:block;color:var(--fmu);font-size:10.5px;line-height:1.3}
+#fm-root .qm-type[aria-pressed=true]{border-color:var(--c);background:linear-gradient(135deg,color-mix(in srgb,var(--c) 28%,transparent),rgba(9,13,22,.6));box-shadow:0 0 0 1px var(--c),0 8px 24px -10px var(--c)}
+#fm-root .qm-seg{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}#fm-root .qm-seg button[aria-pressed=true]{border-color:var(--fgold);background:rgba(245,158,11,.18);color:var(--fgold2)}
+#fm-root .qm-pv{margin-top:8px;border-radius:20px;padding:12px;background:linear-gradient(160deg,#1e1b4b,#0f172a 60%,#3b2408);border:1px solid var(--fbd)}
+#fm-root .qm-nt{display:grid;grid-template-columns:40px 1fr;gap:10px;background:rgba(248,250,252,.97);color:#0f172a;border-radius:16px;padding:12px;min-width:0}
+#fm-root .qm-nt img{width:40px;height:40px;border-radius:11px}#fm-root .qm-nt div{min-width:0;overflow-wrap:anywhere}#fm-root .qm-nt small{display:block;color:#64748b;font-size:11px}#fm-root .qm-nt b{display:block;font-size:13.5px;line-height:1.45}#fm-root .qm-nt span{display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;font-size:12.5px;white-space:pre-line}
+#fm-root .qm-reach{margin-top:8px;padding:10px 12px;border-radius:14px;border:1px dashed rgba(245,158,11,.45);font-size:13px;overflow-wrap:anywhere}
+#fm-root .qm-reach div,#fm-modal .qm-btns{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
+#fm-root .qm-chk{display:flex;gap:10px;align-items:center;margin-top:12px;font-size:13.5px;cursor:pointer}#fm-root .qm-chk input{flex:0 0 20px;width:20px;height:20px;margin:0;accent-color:#F59E0B}
+#fm-root .qm-list{display:grid;gap:10px}#fm-root .qm-m{display:grid;grid-template-columns:44px 1fr;gap:12px;padding:13px;border-radius:16px;border:1px solid var(--fbd);border-inline-start:3px solid var(--c);background:var(--fgl);min-width:0}
+#fm-root .qm-m>i{height:44px;border-radius:13px;display:grid;place-items:center;font-style:normal;font-size:22px;background:color-mix(in srgb,var(--c) 22%,transparent)}#fm-root .qm-m>div{min-width:0;overflow-wrap:anywhere}#fm-root .qm-m small{display:block;color:var(--fmu);font-size:11.5px}
+#fm-root .qm-st{display:flex;flex-wrap:wrap;gap:6px;margin-top:7px}#fm-root .qm-st span{font-size:11.5px;padding:2px 9px;border-radius:99px;background:rgba(255,255,255,.06);border:1px solid var(--fbd)}`;
+document.head.appendChild(qmCss);
+const qmStats=x=>{const p=x.push||{},s=[];if(!n(p.devices))s.push("📭 কোনো ডিভাইসে পুশ চালু ছিল না");else{s.push("📱 ডিভাইস "+num(p.devices),"📤 পাঠানো "+num(p.sent),"✅ পৌঁছেছে "+num(p.delivered));if(n(p.queued))s.push("⏳ অপেক্ষায় "+num(p.queued));if(n(p.failed))s.push("⚠️ ব্যর্থ "+num(p.failed))}s.push("👁 পড়েছে "+num(x.reads));if(n(x.emailed))s.push("✉️ ইমেইল "+num(x.emailed));return s.map(v=>`<span>${v}</span>`).join("")};
+const qmSent=L=>L.length?`<div class="qm-list">${L.map(x=>{const k=qm(x.kind);return`<article class="qm-m" style="--c:${k[3]}"><i aria-hidden="true">${k[0]}</i><div><small>${E(k[2])} · ${E(x.sender||"QVMPXT")} · ${dtm(x.at)}</small><b>${E(x.title)}</b><small>${E(x.project)} → ${x.target==="*"?"সবাই (Everyone)":E(x.target)}</small><div class="qm-st">${qmStats(x)}</div></div></article>`}).join("")}</div>`:`<div class="fm-card fm-glass"><div class="fm-sub">No message sent yet.</div></div>`;
+function msgHTML(P,M,pre){pre=pre||{};const orgs=instList(),kd=QM[pre.kind]?pre.kind:"notice",proj=pre.project||(P[0]&&P[0].id)||"classphera",pn=(P.find(p=>p.id===proj)||{}).name||"ClasSphera";return head("High-Command Messages","অফিসিয়াল বার্তা","Send an official, sealed message with a push notification straight to an institution.")+
+`<div class="fm-card fm-glass"><span class="xl-seal">${ic("crown")}QVMPXT Core High-Command</span><form data-fm-form="msg" novalidate style="margin-top:12px"><label class="fm-lb" for="fm-mp">Project<em>প্রজেক্ট</em></label><select class="fm-in" id="fm-mp">${P.map(p=>`<option value="${E(p.id)}" ${proj===p.id?"selected":""}>${E(p.name)}</option>`).join("")}</select>
+<span class="fm-lb">Message type<em>ধরন · ১১টি</em></span><input type="hidden" id="fm-mk" value="${kd}"><div class="qm-types" role="group" aria-label="Message type">${Object.entries(QM).map(([k,v])=>`<button type="button" class="qm-type" data-fm="qm_kind" data-k="${k}" style="--c:${v[3]}" aria-pressed="${k===kd}"><i aria-hidden="true">${v[0]}</i><span><b>${v[2]}</b><small>${E(v[1])}</small></span></button>`).join("")}</div>
+<label class="fm-lb" for="fm-mt">Recipient<em>প্রাপক</em></label><input class="fm-in" id="fm-mt" list="fm-ml" maxlength="80" value="${E(pre.target||"*")}" placeholder="* = everyone, or institution ID"><datalist id="fm-ml"><option value="*">Everyone</option>${orgs.filter(o=>o.externalId).map(o=>`<option value="${E(o.externalId)}">${E(o.name)}</option>`).join("")}</datalist><div class="qm-reach" id="qm-reach" aria-live="polite">প্রাপক যাচাই হচ্ছে…</div>
+<span class="fm-lb">Send as<em>কার নামে যাবে</em></span><input type="hidden" id="fm-ms" value="project"><div class="qm-seg"><button type="button" class="fm-btn sm" data-fm="qm_from" data-v="project" aria-pressed="true" id="qm-fp">${E(pn)}</button><button type="button" class="fm-btn sm" data-fm="qm_from" data-v="QVMPXT" aria-pressed="false">QVMPXT</button></div>
+<span class="fm-lb">Ready-made text<em>প্রস্তুত বার্তা</em></span><div class="qm-seg"><button type="button" class="fm-btn sm ghost" data-fm="qm_tpl" data-l="bn">✨ বাংলা বসান</button><button type="button" class="fm-btn sm ghost" data-fm="qm_tpl" data-l="en">✨ Insert English</button></div>
+<div id="qm-fields">${qmFieldsHTML(kd)}</div><label class="fm-lb" for="fm-mh">Title<em>শিরোনাম</em></label><input class="fm-in" id="fm-mh" maxlength="120" value="${E(pre.title||"")}"><label class="fm-lb" for="fm-mb">Message<em>বার্তা</em></label><textarea class="fm-in" id="fm-mb" rows="5" maxlength="2000"></textarea>
+<span class="fm-lb">Push preview<em>ফোনে যেমন দেখাবে</em></span><div class="qm-pv" id="qm-pv"></div>
+<label class="qm-chk"><input type="checkbox" id="fm-me"><span>Also send by email (if an email is on file)<br><small class="fm-sub">ইমেইল থাকলে সেখানেও যাবে</small></span></label><div class="fm-mf"><button class="fm-btn gold" type="submit">${ic("send")}Send official message</button></div></form></div>`+
+sec("list","Sent messages")+`<div id="qm-sent">${qmSent(M.messages||[])}</div>`}
+const qmSender=()=>{const s=$("#fm-mp");return $("#fm-ms").value==="QVMPXT"||!s||!s.selectedOptions[0]?"QVMPXT":s.selectedOptions[0].textContent};
+function qmPreview(){const b=$("#qm-pv");if(!b)return;const k=qm($("#fm-mk").value);b.innerHTML=`<div class="qm-nt"><img src="/icon-192.png" alt=""><div><small>এখন · Official</small><b>${E(qmSender())} আপনাকে ${E(k[2])} পাঠিয়েছে ${k[0]}</b><span>${E(($("#fm-mh").value||"শিরোনাম এখানে দেখাবে")+"\n"+(qmFull()||"আপনার বার্তা এখানে দেখাবে…"))}</span></div></div>`}
+let qmRT,qmRN=0;
+function qmReach(){clearTimeout(qmRT);qmRT=setTimeout(async()=>{if(!$("#qm-reach"))return;const my=++qmRN,p=$("#fm-mp").value,t=$("#fm-mt").value.trim()||"*";try{const r=await api("/push/reach?project="+encodeURIComponent(p)+"&target="+encodeURIComponent(t)),b=$("#qm-reach");if(!b||my!==qmRN)return;
+ b.innerHTML=r.app&&r.app.ok?(r.org?`<b>${E(r.org.name)}</b><br>`:"")+qmAppLine(r.app,!r.org)+(r.devices?`<br><small class="fm-sub">অফিসিয়াল ইনবক্সেও ${num(r.devices)}টি ডিভাইস</small>`:""):(r.app?`<div class="fm-sub">⚠️ ${E(qmWhy(r.app))}</div>`:"")+(!r.institutions?"⚠️ এই প্রজেক্টে এমন কোনো প্রতিষ্ঠান পাওয়া যায়নি।":r.link?`<b>${E(r.org.name)}</b> · ${r.devices?`🔔 ${num(r.devices)}টি ডিভাইসে পুশ যাবে`:"🔕 এখনো কোনো ডিভাইসে পুশ চালু নেই। নিচের লিংকটি একবার পাঠান; তারা চালু করলেই পুশ যাবে।"}<div><button type="button" class="fm-btn sm" data-fm="qm_copy" data-v="${E(r.link)}">ইনবক্স লিংক কপি</button><a class="fm-btn sm ok" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(r.org.name+" — QVMPXT অফিসিয়াল ইনবক্স। খুলে \"নোটিফিকেশন চালু করুন\" চাপুন (লিংকটি গোপন রাখুন):\n"+r.link)}">WhatsApp</a></div>`:`${num(r.institutions)}টি প্রতিষ্ঠান · ${num(r.reachable)}টিতে পুশ চালু · মোট ${num(r.devices)}টি ডিভাইস`)}catch(e){const b=$("#qm-reach");if(b&&my===qmRN)b.textContent=e.message}},350)}
+document.addEventListener("input",e=>{const id=e.target&&e.target.id;if(id&&id.startsWith("qm-d-"))qmDV[$("#fm-mk").value+id.slice(5)]=e.target.value;if(id==="fm-mh"||id==="fm-mb"||(id&&id.startsWith("qm-d-")))qmPreview();if(id==="fm-mt")qmReach()});
+document.addEventListener("change",e=>{if(e.target&&e.target.id==="fm-mp"){$("#qm-fp").textContent=e.target.selectedOptions[0].textContent;qmPreview();qmReach()}});
+let qmPoll;
+function qmWatch(){clearTimeout(qmPoll);qmPoll=setTimeout(async()=>{if(!FM.on||FM.view!=="msg"||!$("#qm-sent"))return;if(!document.hidden){try{const m=await api("/messages"),b=$("#qm-sent");if(b&&FM.view==="msg")b.innerHTML=qmSent(m.messages||[])}catch{}}qmWatch()},15000)}
+async function msgLoad(q,f,pre){const[p,m]=await Promise.allSettled([pull("proj","/projects",f),pull("msgs","/messages",true),pull("inst","/classphera/institutions",f)]);if(q!==FM.seq)return;if(p.status==="rejected")throw p.reason;out(msgHTML(p.value.projects||[],m.status==="fulfilled"?m.value:{},pre));qmPreview();qmReach();qmWatch()}
+const qmCopy=v=>{try{navigator.clipboard.writeText(v).then(()=>note("লিংক কপি হয়েছে"),()=>prompt("Copy",v))}catch{prompt("Copy",v)}};
+const qmWhy=a=>({key:"সিঙ্ক কী মিলছে না (QVMPXT-এর FOUNDER_SYNC_KEY ও অ্যাপের QVMPXT_SYNC_KEY একই হতে হবে)",old:"অ্যাপে নতুন ফাইল ডিপ্লয় হয়নি, অথবা QVMPXT_URL / QVMPXT_PROJECT / QVMPXT_SYNC_KEY ভ্যারিয়েবল নেই",network:"অ্যাপে সংযোগ করা যায়নি; প্রজেক্টের URL দেখুন",error:"অ্যাপ ত্রুটি দেখিয়েছে"})[a.why]||"অ্যাপে সংযোগ হয়নি";
+const qmAppLine=(a,all)=>qmAppText(a,all)+(all?"":qmBefore(a.box)),qmAppText=(a,all)=>a.on===false?"⚠️ "+E(a.name)+" অ্যাপে পুশ কী চালু নেই।":a.devices?`📲 <b>${E(a.name)} অ্যাপে ${all?num(a.institutions)+"টি প্রতিষ্ঠানের ":""}${num(a.devices)}টি ডিভাইসে পুশ চালু</b><br><small class="fm-sub">আগের অনুমতিতেই যাবে; নতুন অনুমতি বা লিংক লাগবে না। পেমেন্ট ও সতর্কবার্তা শুধু অ্যাডমিন পাবেন।</small>`:`🔕 ${E(a.name)} অ্যাপে এখনো কোনো স্টাফ ডিভাইস নোটিফিকেশন চালু করেনি।<br><small class="fm-sub">তবু পাঠানো যাবে: বার্তা তাদের বার্তা বাক্সে জমা থাকবে এবং অ্যাপে ঢুকলেই সামনে আসবে।</small>`;
+/* ---- details per message type: a gift, offer or invitation must say what it is ---- */
+const QMD={ /* key, bn label, en label, required with the ready-made text, example */
+gift:[["what","🎁 উপহার","🎁 Gift",1,"যেমন: ১ মাস Campus প্ল্যান ফ্রি"],["till","⏳ মেয়াদ","⏳ Valid until",0,"যেমন: ৩১ ডিসেম্বর ২০২৬"],["how","✅ কীভাবে পাবেন","✅ How to claim",0,"যেমন: আগামী বিল থেকে সমন্বয় হবে"]],
+offer:[["what","🏷️ অফার","🏷️ Offer",1,"যেমন: বার্ষিক প্ল্যানে ২০% ছাড়"],["till","⏳ মেয়াদ","⏳ Valid until",0,"শেষ তারিখ"],["how","✅ কীভাবে নেবেন","✅ How to get it",0,"যেমন: এই নম্বরে যোগাযোগ করুন"]],
+invitation:[["what","💌 আয়োজন","💌 Event",1,"অনুষ্ঠানের নাম"],["when","🗓️ তারিখ ও সময়","🗓️ Date and time",1,"যেমন: ১৫ ডিসেম্বর, সকাল ১০টা"],["where","📍 স্থান বা লিংক","📍 Place or link",0,""]],
+payment:[["what","💳 বকেয়ার পরিমাণ","💳 Amount due",0,"যেমন: ৳৫,০০০"],["till","⏳ শেষ তারিখ","⏳ Pay by",0,""]],
+warning:[["what","🚨 বিষয়","🚨 Issue",1,"কী সমস্যা"],["till","⏳ সময়সীমা","⏳ Deadline",0,""]],
+update:[["what","🚀 নতুন কী","🚀 What is new",1,"ফিচারের নাম বা পরিবর্তন"]],
+appreciation:[["what","🌟 যে কাজের প্রশংসা","🌟 Praised for",0,"যেমন: নিয়মিত উপস্থিতি হালনাগাদ"]],
+congrats:[["what","🎉 অর্জন","🎉 Achievement",0,"যেমন: ১০০তম শিক্ষার্থী ভর্তি"]],
+festival:[["what","🌙 উৎসব","🌙 Occasion",0,"যেমন: ঈদুল ফিতর"]]};
+const qmDV={},qmFieldsHTML=k=>(QMD[k]||[]).map(f=>`<label class="fm-lb" for="qm-d-${f[0]}">${E(f[1])}<em>${E(f[2].replace(/^\S+ /,""))}${f[3]?" · লিখুন":" · ঐচ্ছিক"}</em></label><input class="fm-in" id="qm-d-${f[0]}" maxlength="160" placeholder="${E(f[4])}" value="${E(qmDV[k+f[0]]||"")}">`).join("")+(k==="gift"||k==="offer"?`<small class="fm-sub">এটি শুধু বার্তা পাঠায়। VIP বা প্ল্যান সত্যিই দিতে প্রতিষ্ঠানের Command থেকে চালু করুন।</small>`:"");
+const qmVal=id=>{const e=$("#"+id);return e?e.value.trim():""};
+function qmFull(){const k=$("#fm-mk").value,body=$("#fm-mb").value,en=!/[ঀ-৿]/.test(body+$("#fm-mh").value)&&!!(body+$("#fm-mh").value).trim(),lines=(QMD[k]||[]).map(f=>{const v=qmVal("qm-d-"+f[0]);return v?f[en?2:1]+": "+v:""}).filter(Boolean).join("\n");return lines?lines+(body.trim()?"\n\n"+body:""):body}
+function qmMissing(){const k=$("#fm-mk").value,b=$("#fm-mb").value.trim(),v=qm(k);if(b&&b!==v[5]&&b!==v[7])return null;return(QMD[k]||[]).find(f=>f[3]&&!qmVal("qm-d-"+f[0]))||null}
+/* ---- email and WhatsApp for one institution, and what one send did ---- */
+const qmIntl=p=>{if(/[a-z@]/i.test(String(p)))return"";let d=String(p||"").replace(/\D/g,"");if(/^01\d{9}$/.test(d))d="88"+d;return d.length>=10?d:""},qmWaHref=(p,t)=>"https://wa.me/"+qmIntl(p)+(t?"?text="+encodeURIComponent(t):"");
+function qmContact(x,msg){const c=((x&&x.contacts)||[]).filter(i=>qmIntl(i.phone));if(!c.length)return`<div class="fm-sub">⚠️ হোয়াটসঅ্যাপের জন্য অ্যাডমিনের ফোন নম্বর পাওয়া যায়নি</div>`;return c.map(i=>`<div class="qm-btns"><small class="fm-sub">অ্যাডমিন ${E(i.phone)}</small>${msg?`<a class="fm-btn sm ok" target="_blank" rel="noopener" href="${E(qmWaHref(i.phone,msg))}">WhatsApp-এ পাঠান</a>`:`<button type="button" class="fm-btn sm ok" data-fm="qm_wa" data-p="${E(i.phone)}">WhatsApp-এ পাঠান</button>`}</div>`).join("")}
+const qmBefore=x=>x?`<div class="fm-sub">${x.mailReady?"✉️ পাঠালেই অ্যাডমিনের ইমেইলেও যাবে":"⚠️ অ্যাপে ইমেইল সার্ভিস চালু নেই"}</div>${qmContact(x)}`:"";
+const qmReport=(a,msg)=>{const x=a.box||{},d=+x.pushDevices||0;return`<b>📨 বার্তা পাঠানো হয়েছে</b><div>📥 প্রতিষ্ঠানের আইডির বার্তা বাক্সে জমা হয়েছে</div><div>${d?`🔔 পুশ নোটিফিকেশন ${num(d)}টি ডিভাইসে পাঠানো হয়েছে। চাপলে সরাসরি বার্তাটি খুলবে।`:"🔕 তাদের কোনো ডিভাইসে এখনো নোটিফিকেশন চালু নেই। অ্যাপে ঢুকলেই বার্তাটি সামনে আসবে; চালু করলে গত ২৪ ঘণ্টার বার্তার পুশও যাবে।"}</div><div>${x.mail?`✉️ অ্যাডমিনের ইমেইলে গেছে (${num(x.mail)}টি)`:x.mailReady?"⚠️ অ্যাপ থেকে অ্যাডমিনকে ইমেইল যায়নি":"⚠️ অ্যাপে ইমেইল সার্ভিস চালু নেই"}</div>${qmContact(x,msg)}`};
+/* inbox block inside the institution command window */
+function qmOrgHTML(r){const b=r.inbox,o=r.institution;if(!b)return"";const link=qmLink(b.token),msgs=(b.messages||[]).map(x=>{const k=qm(x.kind);return`<div class="xl-pay"><span>${k[0]} <b>${E(x.title)}</b><br><small class="fm-sub">${E(k[2])} · ${dtm(x.at)}</small></span><small class="fm-sub">${x.read_at?"👁 পড়েছে":n(x.delivered)?"✅ পৌঁছেছে":"না পড়া"}</small></div>`}).join("");
+if(b.app&&b.app.ok)return`<div class="xl-s"><h3>${ic("send")} Official messages & push <span class="fm-bn">· বার্তা ও নোটিফিকেশন</span></h3><p>${qmAppLine(b.app,false)}</p>${msgs}</div>`;
+return`${b.app?`<p class="fm-sub">⚠️ ${E(qmWhy(b.app))}</p>`:""}<div class="xl-s"><h3>${ic("send")} Official inbox & push <span class="fm-bn">· বার্তা ও নোটিফিকেশন</span></h3><p class="fm-sub">${b.devices?`🔔 ${num(b.devices)}টি ডিভাইসে পুশ চালু`:"🔕 এখনো কোনো ডিভাইসে পুশ চালু নেই"}</p><div class="qm-btns"><button class="fm-btn sm" type="button" data-fm="qm_copy" data-v="${E(link)}">ইনবক্স লিংক কপি</button><a class="fm-btn sm ok" target="_blank" rel="noopener" href="https://wa.me/?text=${encodeURIComponent(o.name+" — QVMPXT অফিসিয়াল ইনবক্স (লিংকটি গোপন রাখুন):\n"+link)}">WhatsApp</a><button class="fm-btn sm warn" type="button" data-fm="qm_relink" data-id="${E(o.id)}">নতুন লিংক (পুরোনো বাতিল)</button></div>${(b.messages||[]).map(x=>{const k=qm(x.kind);return`<div class="xl-pay"><span>${k[0]} <b>${E(x.title)}</b><br><small class="fm-sub">${E(k[2])} · ${dtm(x.at)}</small></span><small class="fm-sub">${x.read_at?"👁 পড়েছে":n(x.delivered)?"✅ পৌঁছেছে":"না পড়া"}</small></div>`}).join("")}</div>`}
 /* ---- 2. deep institution control ---- */
 function useHTML(r){const o=r.institution,free=!o.plan||/^free$/i.test(o.plan),left=o.vip&&o.vipUntil!=="lifetime"?Math.max(0,Math.round((Date.parse(o.vipUntil)-Date.parse(new Date().toISOString().slice(0,10)))/864e5)):null,A=r.activity||[],
  row=(l,v)=>`<div class="xl-pay"><span class="fm-sub">${l}</span><span style="text-align:right"><b>${v}</b></span></div>`,SRC={founder:"Founder",sync:"Usage sync",project:"ClasSphera"},lim=v=>n(v)?num(v):o.project==="classphera"?"Plan default":"Unlimited";
@@ -2310,6 +2383,7 @@ ${r.commandsReadAt?"":`<p class="fm-note">${ic("lock")}<span>The project server 
 function cmdHTML(r){const o=r.institution,st=String(o.status||"active").toLowerCase(),sp=OST[st]||["idle",st],lk=new Set(o.lockedFeatures||[]),cur=o.currency||"BDT";
 return`<h2>${ic("crown")} Command · ${E(o.name)}</h2><p class="fm-sub">${pill(sp[0],sp[1])} ${o.vip?pill("ok","VIP "+(o.vipUntil==="lifetime"?"lifetime":"until "+o.vipUntil)):""} ${lk.size?pill("warn",lk.size+" locked"):""} · ${E(o.plan||"No plan")}</p>
 ${useHTML(r)}
+${qmOrgHTML(r)}
 <div class="xl-s"><h3>${ic("shield")} Access</h3><div class="xl-r">${st==="banned"||st==="kicked"?`<button class="fm-btn ok" type="button" data-fm="cmd_do" data-id="${E(o.id)}" data-a="unban">${ic("play")}Restore access</button>`:`<button class="fm-btn danger" type="button" data-fm="cmd_do" data-id="${E(o.id)}" data-a="ban">${ic("pause")}Ban account</button><button class="fm-btn danger" type="button" data-fm="cmd_do" data-id="${E(o.id)}" data-a="kick">${ic("trash")}Kick permanently</button>`}<button class="fm-btn ind" type="button" data-fm="cmd_msg" data-id="${E(o.id)}">${ic("send")}Message</button>${o.project==="classphera"&&st!=="banned"&&st!=="kicked"?`<button class="fm-btn warn" type="button" data-fm="cmd_admin" data-id="${E(o.id)}">${ic("lock")}Reset admin login</button>`:""}</div>${o.project==="classphera"?`<p class="fm-sub" style="margin-top:8px">Locked out of ClasSphera? Reset gives the institution's administrator a new temporary password. (প্রতিষ্ঠানের অ্যাডমিন ঢুকতে না পারলে এখান থেকে নতুন অস্থায়ী পাসওয়ার্ড দিন।)</p>`:""}</div>
 <div class="xl-s"><h3>${ic("crown")} Free VIP access</h3><form data-fm-form="cmd_vip" novalidate data-id="${E(o.id)}"><div class="fm-row2"><div><label class="fm-lb" for="fm-vp">Plan / project access</label><select class="fm-in" id="fm-vp"><option value="">Choose a paid plan…</option>${PLC.map(p=>`<option ${o.plan===p?"selected":""}>${E(p)}</option>`).join("")}</select></div><div><label class="fm-lb" for="fm-vd">Days</label><input class="fm-in" id="fm-vd" type="number" min="1" max="3650" value="30"></div></div><label style="display:flex;gap:8px;align-items:center;font-size:13.5px;margin-top:6px"><input type="checkbox" id="fm-vl"> Lifetime</label><div class="xl-r"><button class="fm-btn gold" type="submit">${ic("check")}Grant free VIP</button>${o.vip?`<button class="fm-btn" type="button" data-fm="cmd_do" data-id="${E(o.id)}" data-a="vip_off">Remove VIP</button>`:""}</div></form></div>
 <div class="xl-s"><h3>${ic("lock")} Lock paid features</h3><form data-fm-form="cmd_lock" novalidate data-id="${E(o.id)}"><div class="xl-ck">${FEATS.map(f=>`<label><input type="checkbox" name="lk" value="${f[0]}" ${lk.has(f[0])?"checked":""}>${f[1]}</label>`).join("")}</div><input class="fm-in" id="fm-lr" maxlength="200" placeholder="Reason (shown to the institution)" value="${E(o.lockReason||"")}"><div class="xl-r"><button class="fm-btn warn" type="submit">${ic("lock")}Apply locks</button></div></form></div>
@@ -2317,6 +2391,12 @@ ${useHTML(r)}
 <div class="xl-s"><h3>${ic("receipt")} Payments · edit, refund, void</h3>${(r.payments||[]).length?r.payments.map(p=>`<div class="xl-pay"><span><b>${mny(p.amount,p.currency||cur)}</b> · ${E(p.method||"—")} · ${dt(p.at)}<br><small class="fm-sub">${E(p.ref||"")}</small></span>${p.amount>0&&!r.payments.some(x=>x.voids===p.id)?`<span class="xl-r" style="margin:0"><button class="fm-btn sm" type="button" data-fm="pay_edit" data-id="${E(o.id)}" data-pid="${E(p.id)}" data-amt="${p.amount}">Edit</button><button class="fm-btn sm warn" type="button" data-fm="pay_ref" data-id="${E(o.id)}" data-pid="${E(p.id)}" data-amt="${p.amount}">Refund</button><button class="fm-btn sm danger" type="button" data-fm="cmd_do" data-id="${E(o.id)}" data-a="void" data-pid="${E(p.id)}">Void</button></span>`:p.voids?pill("idle","Reversal"):pill("idle","Reversed")}</div>`).join(""):`<div class="fm-sub">No payment recorded.</div>`}</div>${xBtn()}`}
 async function cmdSend(id,body,done){const r=await api("/orgs/"+encodeURIComponent(id)+"/command",{m:"POST",b:body});FM.data.inst=null;FM.data.live=null;FM.data.led=null;try{await pull("inst","/classphera/institutions",true)}catch{}FM.data.aud=null;if(MO.el){if(body.action==="kick")MO.close();else MO.open(cmdHTML(r),{cls:"xl-w",label:"Command"})}if(FM.view==="control"){out(controlHTML());renderOrgs()}note(done||"Command sent");return r}
 Object.assign(ACT,{
+ qm_wa(b){const f=$("#fm-mh"),t=f?f.value.trim():"",m=f?qmFull().trim():"";window.open(qmWaHref(b.dataset.p,t&&m?qmSender()+"\n"+t+"\n\n"+m:""),"_blank","noopener")},
+ qm_kind(b){$("#fm-mk").value=b.dataset.k;$("#qm-fields").innerHTML=qmFieldsHTML(b.dataset.k);$$(".qm-type").forEach(x=>x.setAttribute("aria-pressed",x===b));qmPreview()},
+ qm_from(b){$("#fm-ms").value=b.dataset.v;$$("[data-fm=qm_from]").forEach(x=>x.setAttribute("aria-pressed",x===b));qmPreview()},
+ qm_tpl(b){const k=qm($("#fm-mk").value),i=b.dataset.l==="en"?6:4,put=()=>{$("#fm-mh").value=k[i];$("#fm-mb").value=k[i+1];qmPreview()},cur=$("#fm-mb").value,ours=Object.values(QM).some(v=>v[5]===cur||v[7]===cur);if(cur.trim()&&!ours)confirmBox({title:"Replace your text?",text:"আপনার লেখা বার্তার জায়গায় প্রস্তুত বার্তা বসবে।",ok:"Replace",run:async()=>put()});else put()},
+ qm_copy(b){qmCopy(b.dataset.v)},
+ qm_relink(b){const id=b.dataset.id;confirmBox({title:"নতুন ইনবক্স লিংক?",text:"পুরোনো লিংক সঙ্গে সঙ্গে বন্ধ হবে এবং সেই লিংকে চালু করা ডিভাইসগুলো সরে যাবে। প্রতিষ্ঠানকে নতুন লিংক পাঠাতে হবে।",ok:"Create new link",danger:true,run:async()=>{await api("/push/relink",{m:"POST",b:{org:id}});note("নতুন লিংক তৈরি হয়েছে");MO.open(cmdHTML(await api("/orgs/"+encodeURIComponent(id))),{cls:"xl-w",label:"Command"})}})},
  async org_cmd(b){const r=await api("/orgs/"+encodeURIComponent(b.dataset.id));MO.open(cmdHTML(r),{cls:"xl-w",label:"Command"})},
  cmd_do(b){const a=b.dataset.a,id=b.dataset.id,T={ban:["Ban this institution?","The account is blocked on every project it belongs to until you restore it.","Ban"],kick:["Kick permanently?","The institution moves to “Removed”. ClasSphera archives its data and frees the sub-domain, usually within a minute, so a new account can use the same name. Restore works until someone does. (সাবডোমেইন খালি হবে; ডাটা আর্কাইভে থাকবে।)","Kick"],void:["Void this payment?","The full amount is reversed and the dues come back.","Void"],unban:["Restore access?","The institution can sign in again.","Restore"],vip_off:["Remove VIP access?","The institution returns to the plan it had before VIP.","Remove"]}[a];confirmBox({title:T[0],text:T[1],ok:T[2],danger:a!=="unban",run:()=>cmdSend(id,{action:a,paymentId:b.dataset.pid},"Done")})},
  pay_ref(b){const v=prompt("Refund amount (max "+b.dataset.amt+")",b.dataset.amt);if(v==null)return;return cmdSend(b.dataset.id,{action:"refund",paymentId:b.dataset.pid,amount:v},"Refund recorded")},
@@ -2334,7 +2414,7 @@ Object.assign(FORMS,{
  cmd_lock:f=>busy($("button[type=submit]",f),()=>cmdSend(f.dataset.id,{action:"lock",features:$$("input[name=lk]:checked",f).map(x=>x.value),reason:$("#fm-lr").value},"Locks updated")),
  cmd_plan:f=>busy($("button[type=submit]",f),()=>cmdSend(f.dataset.id,{action:"plan",plan:$("#fm-qp").value,students:$("#fm-qs").value,ai:$("#fm-qa").value},"Override saved")),
  thr_ip:f=>busy($("button[type=submit]",f),async()=>{await api("/threats/block",{m:"POST",b:{ip:$("#fm-bi").value.trim(),project:$("#fm-bp").value,reason:$("#fm-br").value}});MO.close();await thrReload();note("IP blocked")}),
- msg:f=>busy($("button[type=submit]",f),async()=>{const r=await api("/messages",{m:"POST",b:{project:$("#fm-mp").value,kind:$("#fm-mk").value,target:$("#fm-mt").value.trim()||"*",title:$("#fm-mh").value,body:$("#fm-mb").value,email:$("#fm-me").checked}});FM.data.msgs=null;note("Sent"+(r.emailed?" · "+r.emailed+" email(s)":""));FM.pre=null;setView("msg",true)})});
+ msg:f=>{const miss=qmMissing();if(miss){const e=$("#qm-d-"+miss[0]);e.focus();e.scrollIntoView({block:"center"});return note("আগে লিখুন: "+miss[1])}return busy($("button[type=submit]",f),async()=>{const full=qmFull(),head=qmSender()+"\n"+$("#fm-mh").value;const r=await api("/messages",{m:"POST",b:{project:$("#fm-mp").value,kind:$("#fm-mk").value,sender:$("#fm-ms").value,target:$("#fm-mt").value.trim()||"*",title:$("#fm-mh").value,body:full,email:$("#fm-me").checked}});Object.keys(qmDV).forEach(k=>delete qmDV[k]);FM.data.msgs=null;note("বার্তা পাঠানো হয়েছে"+(r.app?(r.app.ok?" · অ্যাপে "+r.app.sent+"টি ডিভাইসে পুশ"+(r.app.queued?" (+"+r.app.queued+" অপেক্ষায়)":""):" · ⚠️ "+qmWhy(r.app)):"")+(r.devices?" · ইনবক্স পুশ "+r.pushed+"/"+r.devices:r.app?"":" · কোনো ডিভাইসে পুশ চালু নেই")+(r.queued?" · অপেক্ষায় "+r.queued:"")+(r.emailed?" · ইমেইল "+r.emailed:""));FM.pre=null;setView("msg",true);if(r.app&&r.app.box)MO.open(`<h2>${ic("send")} ডেলিভারি রিপোর্ট</h2><div class="qm-reach">${qmReport(r.app,head+"\n\n"+full)}</div>`,{cls:"xl-w",label:"Delivery"})})}});
 Object.assign(VIEW,{async live(q,f){out(liveSlot()+`<div></div>`);liveStart()},async threat(q,f){await threatLoad(q,f)},async msg(q,f){const pre=FM.pre;FM.pre=null;await msgLoad(q,f,pre)}});
 window.__qvLive={liveSlot,liveStart};
 FM.__x={liveSlot,liveStart};
@@ -2765,6 +2845,201 @@ Object.assign(FORMS,{
 });
 FM.__rv={tpl};
 })();
+
+/* ===================== PAYMENT INBOX + PANIC SWITCH (additive module) ===================== */
+(()=>{
+if(window.__qvPQ)return;window.__qvPQ=1;
+Object.assign(IC,{
+ pq_inbox:'<path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/>',
+ pn_radar:'<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+ pn_snow:'<path d="M12 2v20M4.93 4.93l14.14 14.14M2 12h20M19.07 4.93 4.93 19.07"/>',
+ pq_up:'<path d="m5 12 5 5L20 7"/>'
+});
+const lc2=s=>String(s==null?"":s).toLowerCase();
+const fN=v=>{v=+v||0;return Math.abs(v)>=1000?Math.round(v).toLocaleString("en-US"):(+v.toFixed(2)).toLocaleString("en-US")};
+const ago=t=>{const s=Math.max(0,Math.round((Date.now()-t)/1000));return s<60?"just now":s<3600?Math.round(s/60)+" min ago":s<86400?Math.round(s/3600)+" h ago":Math.round(s/86400)+" d ago"};
+const GW={bkash:["bKash","#F472B6"],nagad:["Nagad","#FB923C"],rocket:["Rocket","#C084FC"],stripe:["Stripe","#818CF8"],paypal:["PayPal","#38BDF8"],card:["Card","#818CF8"]};
+const gw=g=>GW[lc2(g).replace(/[^a-z]/g,"")]||[g||"Other","#7DD3FC"];
+const dur=ms=>{const m=Math.max(0,Math.round(ms/60000));return m<60?m+" min":m<1440?Math.floor(m/60)+" h"+(m%60?" "+m%60+" min":""):Math.floor(m/1440)+" d"};
+const css=`
+#fm-root .pq-wrap{position:relative;border-radius:20px;overflow:hidden;margin-bottom:12px}
+#fm-root .pq-bg{position:absolute;inset:0;display:flex;align-items:center;padding:0 24px;font-weight:800;font-size:14px;letter-spacing:.04em;text-transform:uppercase;opacity:0;transition:opacity .12s}
+#fm-root .pq-bg.a{background:linear-gradient(90deg,rgba(52,211,153,.35),transparent);color:#6EE7B7;justify-content:flex-start}
+#fm-root .pq-bg.r{background:linear-gradient(270deg,rgba(251,113,133,.35),transparent);color:#FDA4AF;justify-content:flex-end}
+#fm-root .pq-wrap:has(.pq-card.ap) .pq-bg.a,#fm-root .pq-wrap:has(.pq-card.rj) .pq-bg.r{opacity:1}
+#fm-root .pq-card{position:relative;display:grid;grid-template-columns:1fr auto;gap:12px 18px;align-items:center;padding:16px 18px 14px 22px;border-radius:20px;touch-action:pan-y;transform:translateX(var(--dx,0px));transition:transform .22s cubic-bezier(.2,.8,.2,1);background:linear-gradient(160deg,rgba(23,32,52,.96),rgba(14,21,37,.97))}
+#fm-root .pq-card.drag{transition:none}
+#fm-root .pq-card:before{content:"";position:absolute;left:0;top:0;bottom:0;width:4px;background:var(--c);box-shadow:0 0 18px var(--c)}
+#fm-root .pq-nm{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+#fm-root .pq-nm b{font-size:16px;font-weight:750}
+#fm-root .pq-gw{font-size:11.5px;font-weight:800;padding:2px 10px;border-radius:99px;color:var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);border:1px solid color-mix(in srgb,var(--c) 34%,transparent)}
+#fm-root .pq-it{color:var(--fmu);font-size:13.5px;margin-top:4px}
+#fm-root .pq-tx{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:8px;font-size:12.5px;color:var(--fmu)}
+#fm-root .pq-tx code{font:700 12.5px ui-monospace,Menlo,Consolas,monospace;color:#E8EDF5;background:rgba(255,255,255,.06);border:1px solid var(--fbd);padding:3px 9px;border-radius:8px;letter-spacing:.03em}
+#fm-root .pq-tx button{display:inline-grid;place-items:center;width:28px;height:28px;border-radius:8px;border:1px solid var(--fbd);background:rgba(255,255,255,.04);color:var(--fmu);cursor:pointer}
+#fm-root .pq-tx button svg{width:14px;height:14px}
+#fm-root .pq-am{text-align:end;font-variant-numeric:tabular-nums}
+#fm-root .pq-am b{font-size:26px;font-weight:850;letter-spacing:-.02em;display:block;color:#fff}
+#fm-root .pq-am small{font-size:12px;color:var(--fmu)}#fm-root .pq-am small.late{color:#FBBF24;font-weight:700}
+#fm-root .pq-ac{grid-column:1/-1;display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+#fm-root .pq-ac .fm-btn.ok{background:linear-gradient(180deg,#34D399,#10B981);color:#04210f;border-color:transparent;font-weight:800;box-shadow:0 8px 22px -10px #10B981}
+#fm-root .pq-ac .fm-btn.no{color:#FDA4AF;border-color:rgba(251,113,133,.4);background:rgba(251,113,133,.08)}
+#fm-root .pq-q{grid-column:1/-1;display:flex;gap:10px;align-items:center;flex-wrap:wrap;padding:10px 12px;border-radius:12px;font-size:13px;background:rgba(56,189,248,.1);border:1px solid rgba(125,211,252,.3);color:#BAE6FD}
+#fm-root .pq-q.rj{background:rgba(251,113,133,.1);border-color:rgba(251,113,133,.35);color:#FDA4AF}
+#fm-root .pq-q svg{width:16px;height:16px;flex:none}#fm-root .pq-q .fm-btn{margin-inline-start:auto}
+#fm-root .pq-hint{font-size:12.5px;color:var(--fmu);margin:2px 0 12px;display:none}
+@media (hover:none){#fm-root .pq-hint{display:block}}
+#fm-root .pq-rc{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:11px 4px;border-top:1px solid var(--fbd);font-size:13.5px}
+#fm-root .pq-rc:first-child{border-top:0}
+#fm-root .pq-rc span{color:var(--fmu);font-size:12.5px;display:block}
+#fm-root .pq-rc strong{font-variant-numeric:tabular-nums}
+#fm-root .pq-zero{padding:46px 16px;text-align:center;border-radius:22px}
+#fm-root .pq-zero .ring{width:74px;height:74px;margin:0 auto 14px;border-radius:50%;display:grid;place-items:center;color:#6EE7B7;background:radial-gradient(circle,rgba(52,211,153,.2),transparent 70%);border:1px solid rgba(52,211,153,.4);box-shadow:0 0 40px -8px rgba(52,211,153,.6)}
+#fm-root .pq-zero .ring svg{width:34px;height:34px}
+/* panic */
+#fm-root .pn-hero{position:relative;overflow:hidden;display:grid;grid-template-columns:150px 1fr;gap:24px;align-items:center;padding:26px;border-radius:24px;border:1px solid color-mix(in srgb,var(--c) 40%,transparent);background:radial-gradient(520px 260px at 0 0,color-mix(in srgb,var(--c) 18%,transparent),transparent 70%),linear-gradient(180deg,rgba(23,32,52,.7),rgba(11,17,30,.78))}
+#fm-root .pn-hero.hot{animation:pnGlow 2.2s ease-in-out infinite}
+@keyframes pnGlow{50%{box-shadow:0 0 60px -10px var(--c)}}
+#fm-root .pn-ring{position:relative;width:150px;height:150px;color:var(--c)}
+#fm-root .pn-ring svg{width:100%;height:100%;display:block}
+#fm-root .pn-sweep{transform-origin:75px 75px;animation:pnSpin 3.4s linear infinite}
+@keyframes pnSpin{to{transform:rotate(360deg)}}
+#fm-root .pn-core{position:absolute;inset:0;display:grid;place-items:center;color:var(--c)}
+#fm-root .pn-core svg{width:42px;height:42px;filter:drop-shadow(0 0 12px var(--c))}
+#fm-root .pn-lv{font-size:12px;font-weight:800;letter-spacing:.14em;text-transform:uppercase;color:var(--c)}
+#fm-root .pn-big{font-size:clamp(26px,5vw,38px);font-weight:850;letter-spacing:-.02em;margin:4px 0}
+#fm-root .pn-sub{color:var(--fmu);font-size:13.5px}
+#fm-root .pn-tg{display:flex;gap:8px;flex-wrap:wrap;margin:16px 0 12px}
+#fm-root .pn-tg button{padding:7px 14px;border-radius:99px;border:1px solid var(--fbd);background:rgba(255,255,255,.04);color:var(--fmu);font:inherit;font-size:13px;font-weight:700;cursor:pointer;min-height:38px}
+#fm-root .pn-tg button.on{color:#fff;background:rgba(56,189,248,.16);border-color:rgba(125,211,252,.55)}
+#fm-root .pn-lad{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+#fm-root .pn-op{text-align:start;cursor:pointer;padding:14px;border-radius:16px;border:1px solid color-mix(in srgb,var(--c) 26%,transparent);background:linear-gradient(160deg,color-mix(in srgb,var(--c) 10%,transparent),rgba(255,255,255,.02));color:var(--ftx);font:inherit;transition:transform .16s,border-color .16s,box-shadow .16s;min-height:96px}
+#fm-root .pn-op:hover{transform:translateY(-2px);border-color:color-mix(in srgb,var(--c) 70%,transparent)}
+#fm-root .pn-op.on{border-color:var(--c);box-shadow:0 0 0 1px var(--c) inset,0 10px 30px -14px var(--c)}
+#fm-root .pn-op svg{width:20px;height:20px;color:var(--c)}
+#fm-root .pn-op b{display:block;margin-top:8px;font-size:14px}
+#fm-root .pn-op span{display:block;font-size:12px;color:var(--fmu);margin-top:2px}
+#fm-root .pn-pan{margin-top:14px;padding:18px;border-radius:18px;border:1px solid color-mix(in srgb,var(--c) 34%,transparent);background:color-mix(in srgb,var(--c) 7%,rgba(255,255,255,.02))}
+#fm-root .pn-pan p{font-size:13.5px;color:var(--fmu);margin-bottom:12px}
+#fm-root .pn-du{display:flex;gap:8px;flex-wrap:wrap;margin-bottom:12px}
+#fm-root .pn-du button{padding:6px 13px;border-radius:99px;border:1px solid var(--fbd);background:rgba(255,255,255,.04);color:var(--fmu);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer;min-height:34px}
+#fm-root .pn-du button.on{color:#fff;border-color:var(--c);background:color-mix(in srgb,var(--c) 18%,transparent)}
+#fm-root .pn-hold{position:relative;overflow:hidden;width:100%;min-height:54px;margin-top:12px;border-radius:14px;border:1px solid var(--c);background:color-mix(in srgb,var(--c) 14%,transparent);color:#fff;font:inherit;font-weight:800;font-size:15px;cursor:pointer;display:flex;gap:10px;align-items:center;justify-content:center;touch-action:none;user-select:none;-webkit-user-select:none}
+#fm-root .pn-hold svg{width:18px;height:18px}
+#fm-root .pn-hold:after{content:"";position:absolute;left:0;top:0;bottom:0;width:0;background:color-mix(in srgb,var(--c) 55%,transparent);z-index:0}
+#fm-root .pn-hold>*{position:relative;z-index:1}
+#fm-root .pn-hold.hold:after{animation:pnFill 1.2s linear forwards}
+@keyframes pnFill{to{width:100%}}
+#fm-root .pn-hold.done{background:var(--c);color:#0b0b0b}
+#fm-root .pn-ht{font-size:12px;color:var(--fmu);text-align:center;margin-top:6px}
+#fm-root .pn-st{display:grid;gap:8px}
+#fm-root .pn-sr{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:11px 12px;border-radius:13px;background:rgba(255,255,255,.03);border:1px solid var(--fbd);font-size:13.5px}
+#fm-root .pn-sr small{display:block;color:var(--fmu);font-size:12px}
+#fm-root .pn-dot{width:10px;height:10px;border-radius:50%;background:var(--c);box-shadow:0 0 10px var(--c)}
+#fm-root .pn-hi{display:grid;grid-template-columns:auto 1fr;gap:12px;padding:10px 2px;border-top:1px solid var(--fbd);font-size:13px}
+#fm-root .pn-hi:first-child{border-top:0}#fm-root .pn-hi span{color:var(--fmu);display:block;font-size:12px}
+.pq-open,.pn-open{position:relative;display:inline-grid;place-items:center;width:40px;height:40px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:#E8EDF5;cursor:pointer;transition:border-color .2s,box-shadow .2s}
+.pq-open svg,.pn-open svg{width:18px;height:18px}
+.pq-open:hover,.pn-open:hover{border-color:rgba(125,211,252,.55)}
+.pq-open .bd{position:absolute;top:-6px;right:-6px;min-width:18px;height:18px;padding:0 5px;border-radius:99px;background:#FBBF24;color:#1a1204;font:800 11px/18px Inter,system-ui,sans-serif;text-align:center;box-shadow:0 0 12px rgba(251,191,36,.6)}
+.pq-open .bd[hidden]{display:none}
+.pn-open.on{color:#FFE4E6;border-color:#FB7185;background:rgba(251,113,133,.2);animation:pnPulse 1.5s ease-in-out infinite}
+@keyframes pnPulse{50%{box-shadow:0 0 22px rgba(251,113,133,.7)}}
+@media (max-width:820px){#fm-root .pn-hero{grid-template-columns:1fr;justify-items:center;text-align:center;padding:20px}#fm-root .pn-lad{grid-template-columns:repeat(2,minmax(0,1fr))}#fm-root .pq-card{grid-template-columns:1fr}#fm-root .pq-am{text-align:start}}
+@media (max-width:640px){.pq-open,.pn-open{width:38px;height:38px}}
+@media (prefers-reduced-motion:reduce){#fm-root .pn-sweep,#fm-root .pn-hero.hot,.pn-open.on{animation:none}#fm-root .pq-card{transition:none}}
+`;
+const st=document.createElement("style");st.id="fm-pq-css";st.textContent=css;document.head.appendChild(st);
+/* ---------- where the pages sit ---------- */
+const L1=VIEWS.findIndex(v=>v[0]==="ledger");VIEWS.splice(L1<0?VIEWS.length:L1+1,0,["payq","pq_inbox","Payment Inbox","পেমেন্ট অনুমোদন"]);
+const L2=VIEWS.findIndex(v=>v[0]==="sec");VIEWS.splice(L2<0?VIEWS.length:L2+1,0,["panic","pn_radar","Panic Switch","জরুরি নিয়ন্ত্রণ"]);
+/* ================= Payment Inbox ================= */
+const pqOf=()=>(FM.data.pq&&FM.data.pq.v)||{pending:[],recent:[]};
+const pqItem=k=>pqOf().pending.find(x=>x.key===k);
+const OUT={approved:["Approved","#34D399"],rejected:["Rejected","#FB7185"],other:["Settled elsewhere","#94A3B8"]};
+function pqCard(x){
+ const[g,c]=gw(x.gateway),age=Date.now()-(Date.parse(x.at)||Date.now()),late=age>864e5;
+ const q=x.decision?`<div class="pq-q ${x.decision==="reject"?"rj":""}">${ic(x.decision==="reject"?"x":"clock")}<span>${x.decision==="approve"?"Approval":"Rejection"} queued. ClasSphera applies it within about a minute.</span><button class="fm-btn sm" type="button" data-fm="pq_undo" data-key="${E(x.key)}">Undo</button></div>`:"";
+ return`<div class="pq-wrap"><div class="pq-bg a">${ic("check")}&nbsp;Approve</div><div class="pq-bg r">Reject&nbsp;${ic("x")}</div><div class="pq-card fm-glass" data-key="${E(x.key)}" style="--c:${c}"><div><div class="pq-nm"><b>${E(x.org||"Unknown institution")}</b><span class="pq-gw">${E(g)}</span></div><div class="pq-it">${E(x.item||"Payment")}</div><div class="pq-tx"><span>TrxID</span><code>${E(x.txid||"none")}</code>${x.txid?`<button type="button" data-fm="pq_copy" data-v="${E(x.txid)}" aria-label="Copy TrxID">${ic("copy")}</button>`:""}</div></div><div class="pq-am"><b>$${fN(x.usd)}</b><small class="${late?"late":""}">waiting ${dur(age)}${late?" · over a day":""}</small></div>${q}${x.decision?"":`<div class="pq-ac"><button class="fm-btn ok" type="button" data-fm="pq_ask" data-key="${E(x.key)}" data-d="approve">${ic("check")}Approve</button><button class="fm-btn no" type="button" data-fm="pq_ask" data-key="${E(x.key)}" data-d="reject">${ic("x")}Reject</button></div>`}</div></div>`}
+function pqHTML(D){
+ const P=D.pending,oldest=P.length?Date.now()-Math.min(...P.map(x=>Date.parse(x.at)||Date.now())):0;
+ const acts=`<button class="fm-btn sm" type="button" data-fm="pq_refresh">${ic("refresh")}Refresh</button>`;
+ const k=`<div class="fm-grid">`+kpi("#FBBF24","pq_inbox","Waiting","অপেক্ষমাণ",String(P.length),P.length?"Needs your decision":"Nothing waiting")+kpi("#34D399","wallet","Value waiting","অপেক্ষমাণ টাকা","$"+fN(D.value),"Plan payments, in USD")+kpi(oldest>864e5?"#FB7185":"#38BDF8","clock","Longest wait","সবচেয়ে বেশি অপেক্ষা",P.length?dur(oldest):"—",oldest>864e5?"An institution has waited over a day":"Keep it under a day")+kpi("#818CF8","check","Approved this month","এই মাসে অনুমোদিত",String(D.approvedMonth||0),"Decided in the last 30 days")+`</div>`;
+ const list=P.length?`<div class="pq-hint">Swipe a card right to approve, left to reject.</div>`+P.map(pqCard).join(""):`<div class="fm-glass pq-zero"><div class="ring">${ic("pq_up")}</div><b style="display:block;font-size:18px">Inbox zero</b><span style="color:var(--fmu);font-size:13.5px">No payment is waiting for you. সব পেমেন্ট দেখা শেষ।</span></div>`;
+ const R=D.recent,rec=R.length?`<div class="fm-glass rv-card" style="margin-top:14px"><h3>${ic("receipt")}Decided in the last 30 days</h3><div class="rv-note">The newest first</div>${R.map(x=>{const o=OUT[x.outcome]||OUT.other;return`<div class="pq-rc"><span class="pq-gw" style="--c:${o[1]}">${o[0]}</span><div>${E(x.org||"Unknown")}<span>${E(x.item||"")} · ${E(gw(x.gateway)[0])} · ${E(x.txid||"")}</span></div><strong>$${fN(x.usd)}</strong></div>`}).join("")}</div>`:"";
+ return head("Payment Inbox","পেমেন্ট অনুমোদন","Payments waiting for you, from ClasSphera",acts)+k+`<div style="margin-top:16px">${list}</div>`+rec}
+async function pqLoad(q){const D=await pull("pq","/payq",true);if(q!==FM.seq)return;out(pqHTML(D));pnPoll()}
+async function pqAsk(key,d){
+ const x=pqItem(key);if(!x)return note("Refresh the inbox and try again");const ap=d==="approve";
+ confirmBox({title:(ap?"Approve":"Reject")+" $"+fN(x.usd)+"?",text:`${x.org||"Institution"} · ${x.item||"payment"} · ${gw(x.gateway)[0]} · TrxID ${x.txid||"none"}. ${ap?"The plan starts in ClasSphera within about a minute.":"The payment is marked rejected in ClasSphera within about a minute."} You can undo until then.`,ok:ap?"Approve payment":"Reject payment",danger:!ap,
+  run:async()=>{try{await api("/payq/decide",{m:"POST",b:{key,decision:d}});note(ap?"Approval queued":"Rejection queued")}catch(e){note(e&&e.message||"Could not save the decision")}
+   try{await pull("pq","/payq",true);if(FM.view==="payq")out(pqHTML(pqOf()))}catch{}pnPoll()}})}
+/* swipe on touch screens */
+let SW=null;
+document.addEventListener("pointerdown",e=>{const c=e.target.closest&&e.target.closest(".pq-card");if(!c||e.pointerType==="mouse"||e.target.closest("button"))return;SW={c,x:e.clientX,y:e.clientY,dx:0,lock:false,id:e.pointerId}},{passive:true});
+document.addEventListener("pointermove",e=>{if(!SW||e.pointerId!==SW.id)return;const dx=e.clientX-SW.x,dy=e.clientY-SW.y;
+ if(!SW.lock){if(Math.abs(dy)>12&&Math.abs(dy)>Math.abs(dx)){SW=null;return}if(Math.abs(dx)>10){SW.lock=true;SW.c.classList.add("drag")}}
+ if(SW.lock){SW.dx=dx;SW.c.style.setProperty("--dx",Math.max(-160,Math.min(160,dx))+"px");SW.c.classList.toggle("ap",dx>70);SW.c.classList.toggle("rj",dx<-70)}},{passive:true});
+const swEnd=()=>{if(!SW)return;const{c,dx}=SW;SW=null;c.classList.remove("drag","ap","rj");c.style.setProperty("--dx","0px");if(dx>110)pqAsk(c.dataset.key,"approve");else if(dx<-110)pqAsk(c.dataset.key,"reject")};
+document.addEventListener("pointerup",swEnd);document.addEventListener("pointercancel",()=>{if(SW){SW.c.classList.remove("drag","ap","rj");SW.c.style.setProperty("--dx","0px");SW=null}});
+/* ================= Panic Switch ================= */
+const LV={calm:["All calm","সব স্বাভাবিক","shield","#34D399","Everything runs normally."],freeze:["Freeze sign-ups","নতুন সাইন-আপ বন্ধ","pn_snow","#38BDF8","No new institution can register. Everyone already inside keeps working."],maintenance:["Maintenance","রক্ষণাবেক্ষণ","wrench","#FBBF24","Everyone sees a maintenance notice. Data stays safe. Use it for a fix or a bad deploy."],lockdown:["Lockdown","লকডাউন","lock","#FB7185","The whole platform sits behind a protection screen. Use it during an attack."]};
+const DU=[[0,"Until I switch off"],[15,"15 minutes"],[60,"1 hour"],[360,"6 hours"]];
+const PN={t:"*",l:"freeze",m:60};
+const pnOf=()=>(FM.data.pn&&FM.data.pn.v)||{projects:[],history:[]};
+const worst=P=>["lockdown","maintenance","freeze"].find(l=>P.some(p=>p.level===l))||"calm";
+const left=u=>u?"auto stand-down in "+dur(u-Date.now()):"stays until you stand down";
+function ring(c,hot){return`<div class="pn-ring" style="--c:${c}"><svg viewBox="0 0 150 150" aria-hidden="true"><circle cx="75" cy="75" r="70" fill="none" stroke="currentColor" stroke-opacity=".25"/><circle cx="75" cy="75" r="48" fill="none" stroke="currentColor" stroke-opacity=".2"/><circle cx="75" cy="75" r="26" fill="none" stroke="currentColor" stroke-opacity=".18"/>${hot?`<g class="pn-sweep"><path d="M75 75 L75 5 A70 70 0 0 1 135.6 40Z" fill="currentColor" fill-opacity=".22"/><line x1="75" y1="75" x2="75" y2="5" stroke="currentColor" stroke-width="2"/></g>`:""}</svg></div>`}
+function pnHTML(S){
+ const P=S.projects,w=worst(P),m=LV[w],act=P.filter(p=>p.level!=="calm");
+ const cur=PN.t==="*"?(P.length?worst(P):"calm"):((P.find(p=>p.id===PN.t)||{}).level||"calm");
+ const lm=LV[PN.l],tgt=PN.t==="*"?"every project":(P.find(p=>p.id===PN.t)||{name:"this project"}).name;
+ const hero=`<div class="pn-hero${w!=="calm"?" hot":""}" style="--c:${m[3]}"><div style="position:relative">${ring(m[3],w!=="calm")}<div class="pn-core" style="--c:${m[3]}">${ic(m[2])}</div></div><div><div class="pn-lv">Platform status</div><div class="pn-big">${m[0]} <span style="font-size:.5em;font-weight:500;color:var(--fmu)">${m[1]}</span></div><div class="pn-sub">${w==="calm"?"Nothing is restricted. Every level below can be reversed in one tap.":act.map(p=>E(p.name)+": "+LV[p.level][0].toLowerCase()+" ("+left(p.until)+")"+(p.reason?" · “"+E(p.reason)+"”":"")).join("<br>")}</div></div></div>`;
+ const tg=`<div class="pn-tg" role="group" aria-label="Which project">${[["*","All projects"],...P.map(p=>[p.id,p.name])].map(x=>`<button type="button" class="${PN.t===x[0]?"on":""}" data-fm="pn_t" data-v="${E(x[0])}">${E(x[1])}</button>`).join("")}</div>`;
+ const lad=`<div class="pn-lad" role="radiogroup" aria-label="Level">${Object.keys(LV).map(k=>{const v=LV[k];return`<button type="button" role="radio" aria-checked="${PN.l===k}" class="pn-op${PN.l===k?" on":""}" style="--c:${v[3]}" data-fm="pn_l" data-v="${k}">${ic(v[2])}<b>${v[0]}</b><span>${v[1]}</span></button>`}).join("")}</div>`;
+ const panel=PN.l==="calm"?`<div class="pn-pan" style="--c:${lm[3]}"><p>${lm[4]} Stand down clears every restriction on ${E(tgt)}.</p><button class="fm-btn gold" type="button" data-fm="pn_calm"${cur==="calm"?" disabled":""}>${ic("shield")}Stand down on ${E(tgt)}</button></div>`
+  :`<div class="pn-pan" style="--c:${lm[3]}"><p><b style="color:var(--ftx)">${lm[0]}</b> on ${E(tgt)}. ${lm[4]}</p><div class="pn-du" role="group" aria-label="Duration">${DU.map(d=>`<button type="button" class="${PN.m===d[0]?"on":""}" style="--c:${lm[3]}" data-fm="pn_m" data-v="${d[0]}">${d[1]}</button>`).join("")}</div><label class="fm-lb" for="fm-pnr">Reason<em>কারণ (ঐচ্ছিক)</em></label><input class="fm-in" id="fm-pnr" maxlength="200" placeholder="For example: login attack from one network"><button class="pn-hold" type="button" data-pnhold="1" style="--c:${lm[3]}">${ic(lm[2])}<span>Hold to activate ${lm[0]}</span></button><div class="pn-ht">Press and hold for a second. Keyboard: press Enter to confirm in a dialog.</div></div>`;
+ const rows=P.length?`<div class="pn-st">${P.map(p=>{const v=LV[p.level];return`<div class="pn-sr" style="--c:${v[3]}"><i class="pn-dot"></i><div><b>${E(p.name)}</b><small>${p.level==="calm"?"Running normally":v[0]+" · "+left(p.until)}${p.lastSync?" · synced "+ago(p.lastSync):""}</small></div><span class="pq-gw" style="--c:${v[3]}">${v[0]}</span></div>`}).join("")}</div>`:`<div class="rv-empty">No project is connected yet.</div>`;
+ const H=S.history.length?S.history.map(h=>{const lv=h.action.replace("panic.","");const v=LV[lv]||LV.calm;return`<div class="pn-hi"><span class="pq-gw" style="--c:${v[3]}">${v[0]}</span><div>${E(h.target||"")}<span>${E(new Date(h.at).toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"}))}${h.detail?" · "+E(h.detail):""}</span></div></div>`}).join(""):`<div class="rv-empty">No panic action has been used yet.</div>`;
+ return head("Panic Switch","জরুরি নিয়ন্ত্রণ","One ladder for the whole platform. Every level can be reversed",`<button class="fm-btn sm" type="button" data-fm="pn_refresh">${ic("refresh")}Refresh</button>`)+hero+`<div class="fm-glass rv-card" style="margin-top:14px"><h3>${ic("shield")}Choose a level</h3><div class="rv-note">Pick where it applies, then the level. Currently ${LV[cur][0].toLowerCase()}.</div>${tg}${lad}${panel}</div><div class="fm-grid g2" style="margin-top:14px"><div class="fm-glass rv-card"><h3>${ic("layers")}Projects</h3><div class="rv-note">Live state of each one</div>${rows}</div><div class="fm-glass rv-card"><h3>${ic("list")}Recent panic actions</h3><div class="rv-note">From the audit log</div>${H}</div></div>`}
+async function pnLoad(q){const S=await pull("pn","/panic",true);if(q!==FM.seq)return;paintBar(S);out(pnHTML(S))}
+const pnRedraw=()=>{if(FM.view==="panic")out(pnHTML(pnOf()))};
+async function pnApply(level){
+ const reason=(document.getElementById("fm-pnr")||{}).value||"";
+ try{await api("/panic",{m:"POST",b:{project:PN.t,level,minutes:level==="calm"?0:PN.m,reason}});note(level==="calm"?"Stand down done":LV[level][0]+" is on")}catch(e){note(e&&e.message||"Could not change the level")}
+ try{await pull("pn","/panic",true);paintBar(pnOf());pnRedraw()}catch{}}
+let HOLD=null;
+document.addEventListener("pointerdown",e=>{const b=e.target.closest&&e.target.closest("[data-pnhold]");if(!b||b.disabled||e.button>0)return;e.preventDefault();b.classList.add("hold");HOLD={b,t:setTimeout(()=>{HOLD=null;b.classList.remove("hold");b.classList.add("done");try{navigator.vibrate&&navigator.vibrate(40)}catch{}pnApply(PN.l)},1200)}});
+const holdEnd=()=>{if(HOLD){clearTimeout(HOLD.t);HOLD.b.classList.remove("hold");HOLD=null}};
+document.addEventListener("pointerup",holdEnd,true);document.addEventListener("pointercancel",holdEnd,true);document.addEventListener("pointermove",e=>{if(HOLD&&!(e.target.closest&&e.target.closest("[data-pnhold]")))holdEnd()},{passive:true});
+document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("[data-pnhold]");if(!b)return;if(e.detail===0){const lv=PN.l,tg=PN.t==="*"?"every project":((pnOf().projects.find(p=>p.id===PN.t)||{}).name||"this project");confirmBox({title:"Activate "+LV[lv][0]+"?",text:"This applies to "+tg+" "+(PN.m?"for "+dur(PN.m*60000):"until you stand down")+". You can reverse it at any time.",ok:"Activate "+LV[lv][0],danger:true,run:()=>pnApply(lv)})}});
+/* ---------- the two quick buttons in the top bar, and a light poll that keeps them true ---------- */
+function paintBar(S){
+ const P=(S&&S.projects)||[],w=worst(P),a=document.querySelector(".pn-open"),q=document.querySelector(".pq-open .bd");
+ if(a){a.classList.toggle("on",w!=="calm");a.setAttribute("aria-label",w==="calm"?"Panic Switch, all calm":"Panic Switch: "+LV[w][0]+" is active")}
+ if(q){const n=(S&&S.payPending)||0;q.textContent=n>99?"99+":String(n);q.hidden=!n;const b=q.parentElement;if(b)b.setAttribute("aria-label",n?n+" payment"+(n>1?"s":"")+" waiting":"Payment Inbox")}}
+async function pnPoll(){if(!FM.on||document.hidden)return;try{const S=await api("/panic");FM.data.pn={v:S,t:Date.now()};paintBar(S)}catch{}}
+function addBtns(){const bar=document.querySelector("#fm-root .fm-top-r");if(!bar||bar.querySelector(".pq-open"))return;
+ const mk=(c,l,i,v)=>{const b=document.createElement("button");b.type="button";b.className=c;b.setAttribute("aria-label",l);b.dataset.go=v;b.innerHTML=ic(i)+(v==="payq"?`<span class="bd" hidden></span>`:"");return b};
+ const s=bar.querySelector(".cp-open"),a=mk("pq-open","Payment Inbox","pq_inbox","payq"),b=mk("pn-open","Panic Switch","pn_radar","panic");
+ if(s&&s.nextSibling){bar.insertBefore(a,s.nextSibling);bar.insertBefore(b,a.nextSibling)}else{bar.insertBefore(a,bar.firstChild);bar.insertBefore(b,a.nextSibling)}
+ pnPoll()}
+new MutationObserver(addBtns).observe(document.body,{childList:true});addBtns();
+setInterval(pnPoll,45000);
+document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest(".pq-open,.pn-open");if(b){e.preventDefault();if(FM.view!==b.dataset.go)setView(b.dataset.go)}});
+setInterval(()=>{if(FM.view!=="panic")return;document.querySelectorAll(".pn-sub").length&&pnRedraw()},60000);
+/* ---------- wiring ---------- */
+Object.assign(VIEW,{async payq(q){await pqLoad(q)},async panic(q){await pnLoad(q)}});
+Object.assign(ACT,{
+ pq_refresh:()=>setView("payq",true),pn_refresh:()=>setView("panic",true),
+ pq_ask:b=>pqAsk(b.dataset.key,b.dataset.d),
+ pq_undo:async b=>{try{await api("/payq/decide",{m:"POST",b:{key:b.dataset.key,decision:"none"}});note("Decision withdrawn")}catch(e){note(e&&e.message||"Too late to undo")}try{await pull("pq","/payq",true);out(pqHTML(pqOf()))}catch{}},
+ pq_copy:b=>{const v=b.dataset.v;try{navigator.clipboard.writeText(v).then(()=>note("TrxID copied"),()=>note(v))}catch{note(v)}},
+ pn_t:b=>{PN.t=b.dataset.v;pnRedraw()},pn_l:b=>{PN.l=b.dataset.v;pnRedraw()},pn_m:b=>{PN.m=+b.dataset.v;pnRedraw()},
+ pn_calm:b=>busy(b,()=>pnApply("calm"))
+});
+})();
+
 
 
 

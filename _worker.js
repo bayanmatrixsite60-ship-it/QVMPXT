@@ -2253,6 +2253,10 @@ async function founderApi(req, env, ctx, url) {
     await fdAudit(env, req, b.all ? 'auth.logout_all' : 'auth.logout'); return json({ ok: true });
   }
   { const cmd = await fdCommand(env, req, ctx, url, key, m, path, b); if (cmd) return cmd; }
+  if (key === 'GET /payq') return json(await fdPayqList(env));
+  if (key === 'POST /payq/decide') { const r = await fdPayqDecide(env, req, b); return r instanceof Response ? r : json(r); }
+  if (key === 'GET /panic') return json(await fdPanicState(env));
+  if (key === 'POST /panic') { const r = await fdPanicSet(env, req, b); return r instanceof Response ? r : json(r); }
   if (key === 'GET /revenue') return json(await fdRevenue(env));
   if (key === 'GET /renewals') return json(await fdRenewals(env));
   if (key === 'GET /overview') return json(await fdOverview(env));
@@ -2299,7 +2303,7 @@ async function founderApi(req, env, ctx, url) {
   if (m === 'POST' && (mm = path.match(/^\/classphera\/institutions\/([\w-]{1,60})\/action$/))) {
     const o = await fdOrgRow(env, mm[1]), now = Date.now();
     if (b.action === 'delete') {
-      const pay = await fdOne(env, 'SELECT COALESCE(SUM(amount),0) s, COUNT(*) n FROM founder_payments WHERE org=?', o.id), db = fdDb(env), st = [db.prepare('DELETE FROM founder_activity WHERE org=?').bind(o.id), db.prepare('DELETE FROM founder_payments WHERE org=?').bind(o.id), db.prepare('DELETE FROM founder_orgs WHERE id=?').bind(o.id)];
+      const pay = await fdOne(env, 'SELECT COALESCE(SUM(amount),0) s, COUNT(*) n FROM founder_payments WHERE org=?', o.id), db = fdDb(env), st = [db.prepare('DELETE FROM founder_push WHERE org=?').bind(o.id), db.prepare('DELETE FROM founder_dlv WHERE org=?').bind(o.id), db.prepare('DELETE FROM founder_reads WHERE org=?').bind(o.id), db.prepare('DELETE FROM founder_activity WHERE org=?').bind(o.id), db.prepare('DELETE FROM founder_payments WHERE org=?').bind(o.id), db.prepare('DELETE FROM founder_orgs WHERE id=?').bind(o.id)];
       // remember the ClasSphera external ID so the automatic usage sync does not silently bring it back; adding the institution again from the Control Room clears this
       // Delete is permanent: the project server erases that account's data. A kicked institution is cut at its kick time, so a later account with the same name is never touched
       const cut = o.status === 'kicked' && o.kicked_at > 0 ? o.kicked_at : now;
@@ -2375,6 +2379,13 @@ async function founderApi(req, env, ctx, url) {
 //   POST /api/projects/security   push attack events                    GET  /api/projects/state     (unchanged)
 // =====================================================================================================================
 const FD_SCHEMA2 = [
+  `CREATE TABLE IF NOT EXISTS founder_kv(k TEXT PRIMARY KEY,v TEXT)`,
+  `CREATE TABLE IF NOT EXISTS founder_push(id TEXT PRIMARY KEY,project TEXT,org TEXT,source TEXT DEFAULT 'inbox',endpoint TEXT,p256dh TEXT,auth TEXT,created INTEGER,ok_at INTEGER DEFAULT 0,fails INTEGER DEFAULT 0)`,
+  `CREATE INDEX IF NOT EXISTS ix_fd_push ON founder_push(project,org)`,
+  `CREATE TABLE IF NOT EXISTS founder_dlv(id TEXT PRIMARY KEY,msg TEXT,sub TEXT,org TEXT,status TEXT,tries INTEGER DEFAULT 0,next_at INTEGER DEFAULT 0,at INTEGER,sent_at INTEGER DEFAULT 0,ack_at INTEGER DEFAULT 0,code INTEGER DEFAULT 0)`,
+  `CREATE INDEX IF NOT EXISTS ix_fd_dlv ON founder_dlv(status,next_at)`,
+  `CREATE INDEX IF NOT EXISTS ix_fd_dlvm ON founder_dlv(msg)`,
+  `CREATE TABLE IF NOT EXISTS founder_reads(msg TEXT,org TEXT,at INTEGER,PRIMARY KEY(msg,org))`,
   `CREATE TABLE IF NOT EXISTS founder_pulse(project TEXT PRIMARY KEY,snap TEXT DEFAULT '{}',at INTEGER)`,
   `CREATE TABLE IF NOT EXISTS founder_pulse_hist(id INTEGER PRIMARY KEY AUTOINCREMENT,project TEXT,at INTEGER,users INTEGER,orgs INTEGER)`,
   `CREATE INDEX IF NOT EXISTS ix_fd_ph ON founder_pulse_hist(project,at)`,
@@ -2386,7 +2397,7 @@ const FD_SCHEMA2 = [
   `CREATE TABLE IF NOT EXISTS founder_activity(id TEXT PRIMARY KEY,org TEXT,project TEXT,src TEXT,text TEXT,at INTEGER)`,
   `CREATE INDEX IF NOT EXISTS ix_fd_act ON founder_activity(org,at)`,
 ];
-const FD_ALTERS2 = [['founder_orgs', 'vip_until', "TEXT DEFAULT ''"], ['founder_orgs', 'locked', "TEXT DEFAULT '[]'"], ['founder_orgs', 'lock_reason', "TEXT DEFAULT ''"], ['founder_orgs', 'email', "TEXT DEFAULT ''"], ['founder_projects', 'lockdown', 'INTEGER DEFAULT 0'], ['founder_orgs', 'vip_prev', 'TEXT'], ['founder_orgs', 'vip_since', "TEXT DEFAULT ''"], ['founder_orgs', 'synced_at', 'INTEGER DEFAULT 0'], ['founder_projects', 'cmd_at', 'INTEGER DEFAULT 0'], ['founder_orgs', 'kicked_at', 'INTEGER DEFAULT 0'], ['founder_orgs', 'ctl', 'INTEGER DEFAULT 0'], ['founder_orgs', 'vip_prev_ctl', 'INTEGER DEFAULT 0'], ['founder_orgs', 'paid_plan', "TEXT DEFAULT ''"], ['founder_orgs', 'plan_until', "TEXT DEFAULT ''"], ['founder_orgs', 'cycle', "TEXT DEFAULT ''"], ['founder_orgs', 'plan_usd', 'REAL DEFAULT 0'], ['founder_orgs', 'last_plan', "TEXT DEFAULT ''"], ['founder_orgs', 'itype', "TEXT DEFAULT ''"], ['founder_orgs', 'country', "TEXT DEFAULT ''"], ['founder_orgs', 'city', "TEXT DEFAULT ''"], ['founder_orgs', 'area', "TEXT DEFAULT ''"], ['founder_orgs', 'has_ws', 'INTEGER DEFAULT 1']];
+const FD_ALTERS2 = [['founder_msgs', 'sender', "TEXT DEFAULT ''"], ['founder_orgs', 'vip_until', "TEXT DEFAULT ''"], ['founder_orgs', 'locked', "TEXT DEFAULT '[]'"], ['founder_orgs', 'lock_reason', "TEXT DEFAULT ''"], ['founder_orgs', 'email', "TEXT DEFAULT ''"], ['founder_projects', 'lockdown', 'INTEGER DEFAULT 0'], ['founder_orgs', 'vip_prev', 'TEXT'], ['founder_orgs', 'vip_since', "TEXT DEFAULT ''"], ['founder_orgs', 'synced_at', 'INTEGER DEFAULT 0'], ['founder_projects', 'cmd_at', 'INTEGER DEFAULT 0'], ['founder_orgs', 'kicked_at', 'INTEGER DEFAULT 0'], ['founder_orgs', 'ctl', 'INTEGER DEFAULT 0'], ['founder_orgs', 'vip_prev_ctl', 'INTEGER DEFAULT 0'], ['founder_orgs', 'paid_plan', "TEXT DEFAULT ''"], ['founder_orgs', 'plan_until', "TEXT DEFAULT ''"], ['founder_orgs', 'cycle', "TEXT DEFAULT ''"], ['founder_orgs', 'plan_usd', 'REAL DEFAULT 0'], ['founder_orgs', 'last_plan', "TEXT DEFAULT ''"], ['founder_orgs', 'itype', "TEXT DEFAULT ''"], ['founder_orgs', 'country', "TEXT DEFAULT ''"], ['founder_orgs', 'city', "TEXT DEFAULT ''"], ['founder_orgs', 'area', "TEXT DEFAULT ''"], ['founder_orgs', 'has_ws', 'INTEGER DEFAULT 1'], ['founder_projects', 'signups_off', 'INTEGER DEFAULT 0'], ['founder_projects', 'panic_until', 'INTEGER DEFAULT 0'], ['founder_projects', 'panic_reason', "TEXT DEFAULT ''"], ['founder_projects', 'panic_at', 'INTEGER DEFAULT 0']];
 // kicked institutions stay in the table (payment history, orders to the project server) but leave every active list and count
 const fdKept = (list) => list.filter((o) => o.status !== 'kicked');
 // an expired VIP grant puts the earlier plan back
@@ -2400,7 +2411,6 @@ function fdUsageDiff(o, students, used, month) {
   if (month === fdMonth() && used !== before) out.push(`AI used this month ${before} → ${used}`);
   return out.join(' · ');
 }
-const FD_MSG_KINDS = { notice: 'Official Notice', payment: 'Payment Reminder', appreciation: 'Special Appreciation', warning: 'Red Warning' };
 const fdIpOk = (v) => /^[0-9a-fA-F:.]{3,45}$/.test(String(v || ''));
 const fdVip = (o) => o.vip_until === 'lifetime' || (!!o.vip_until && o.vip_until >= new Date().toISOString().slice(0, 10));
 
@@ -2441,6 +2451,7 @@ async function fdBridge(req, env, ctx, url, pr, p) {
     writes.push(db.prepare('DELETE FROM founder_pulse_hist WHERE at<?').bind(now - 3 * 86400000));
     writes.push(db.prepare('DELETE FROM founder_activity WHERE at<?').bind(now - 90 * 86400000));
     await db.batch(writes);
+    if (Array.isArray(b.pending_payments)) await fdPayqSync(env, pr, b.pending_payments, now);
     if (created) background(ctx, tg(env, `🆕 ${pr.name}: ${created} new sign-up${created > 1 ? 's' : ''}\n${fresh.slice(0, 5).map((x) => '• ' + fdStr(x.name, 60) + (x.plan ? ' (' + fdStr(x.plan, 30) + ')' : '')).join('\n')}`));
     return json({ received: true, created });
   }
@@ -2460,19 +2471,36 @@ async function fdBridge(req, env, ctx, url, pr, p) {
     if (writes.length) await db.batch(writes);
     return json({ received: writes.length });
   }
+  if (p === '/api/projects/push-receipt' && req.method === 'POST') {
+    const text = await req.text(); if (text.length > 8000) return fail(413, 'Payload too large');
+    const b = parse(text, null); if (!b) return fail(400, 'Invalid JSON body');
+    await fdAppReport(env, pr.id, b.items); return json({ ok: true });
+  }
+  if (p === '/api/projects/push-key' && req.method === 'GET') return json({ publicKey: (await fdVapid(env)).pub });
+  if (p === '/api/projects/push-subscriptions' && req.method === 'POST') {
+    const text = await req.text(); if (text.length > 6000) return fail(413, 'Payload too large');
+    const b = parse(text, null); if (!b) return fail(400, 'Invalid JSON body');
+    const ext = fdStr(b.external_id, 80), o = ext && await fdOne(env, "SELECT * FROM founder_orgs WHERE project=? AND external_id=? AND status!='kicked'", pr.id, ext);
+    if (!o) return fail(404, 'Institution not found');
+    if (b.remove) { await fdRun(env, 'DELETE FROM founder_push WHERE id=?', await sha(String((b.subscription && b.subscription.endpoint) || '') + '|' + o.id)); return json({ ok: true }); }
+    await fdSubSave(env, o, fdSubClean(b.subscription), 'project');
+    return json({ ok: true });
+  }
   if (p === '/api/projects/commands' && req.method === 'GET') {
-    await fdVipSweep(env);
+    background(ctx, fdPushTick(env));
+    await fdVipSweep(env); await fdPanicSweep(env);
+    const pf = (await fdOne(env, 'SELECT lockdown,maintenance,signups_off FROM founder_projects WHERE id=?', pr.id)) || pr;
     await fdRun(env, 'UPDATE founder_projects SET cmd_at=? WHERE id=?', now, pr.id);
     await fdRun(env, "UPDATE founder_orgs SET kicked_at=? WHERE project=? AND status='kicked' AND kicked_at=0", now, pr.id);   // kicked before this field existed
     // permanently deleted institutions are still reported, so the project server can remove them too
     const gone = await fdAll(env, 'SELECT external_id,name,at FROM founder_org_tomb WHERE project=?', pr.id);
     const orgs = await fdAll(env, 'SELECT external_id,name,status,kicked_at,plan,vip_until,locked,lock_reason,student_limit,ai_limit,features,ctl,vip_prev,vip_prev_ctl FROM founder_orgs WHERE project=? AND external_id!=\'\'', pr.id);
-    const blocks = await fdAll(env, "SELECT ip FROM founder_blocks WHERE project IN (?, '*')", pr.id), msgs = await fdAll(env, 'SELECT id,target,kind,title,body,at FROM founder_msgs WHERE project=? AND at>? ORDER BY at DESC LIMIT 60', pr.id, now - 30 * 86400000);
-    return json({ project: { id: pr.id, name: pr.name, lockdown: !!pr.lockdown, maintenance: !!pr.maintenance, aiEnabled: pr.ai_enabled !== 0, aiLimit: pr.ai_limit || 0 }, blockedIps: blocks.map((x) => x.ip),
+    const blocks = await fdAll(env, "SELECT ip FROM founder_blocks WHERE project IN (?, '*')", pr.id), msgs = await fdAll(env, 'SELECT id,target,kind,title,body,at,sender FROM founder_msgs WHERE project=? AND at>? ORDER BY at DESC LIMIT 60', pr.id, now - 30 * 86400000);
+    return json({ project: { id: pr.id, name: pr.name, lockdown: !!pf.lockdown, maintenance: !!pf.maintenance, signupsOff: !!pf.signups_off, aiEnabled: pr.ai_enabled !== 0, aiLimit: pr.ai_limit || 0 }, blockedIps: blocks.map((x) => x.ip), payments: await fdPayqOrders(env, pr.id),
       removed: [...orgs.filter((o) => o.status === 'kicked').map((o) => o.external_id), ...gone.map((g) => g.external_id)],
       institutions: orgs.map((o) => ({ externalId: o.external_id, name: o.name, status: o.status, kickedAt: o.kicked_at || 0, plan: o.plan, vip: fdVip(o), vipUntil: o.vip_until, lockedFeatures: parse(o.locked, []), lockReason: o.lock_reason, studentLimit: o.student_limit, aiLimit: o.ai_limit, features: parse(o.features, {}), planByFounder: !!o.ctl, reserved: o.status === 'kicked', afterVip: o.vip_prev != null ? { plan: o.vip_prev, planByFounder: !!o.vip_prev_ctl } : null })).concat(gone.map((g) => ({ externalId: g.external_id, name: g.name, status: 'kicked', kickedAt: g.at, plan: '', vip: false, vipUntil: '', lockedFeatures: [], lockReason: '', studentLimit: 0, aiLimit: 0, features: {}, deleted: true }))),
       erase: (await fdAll(env, 'SELECT external_id,at FROM founder_org_erase WHERE project=?', pr.id)).map((g) => ({ externalId: String(g.external_id).split('#')[0], at: g.at })),
-      messages: msgs.map((x) => ({ id: x.id, target: x.target, type: x.kind, label: FD_MSG_KINDS[x.kind] || 'Official Notice', title: x.title, body: x.body, at: x.at, seal: 'QVMPXT Core High-Command' })), at: now });
+      messages: msgs.map((x) => ({ id: x.id, target: x.target, type: x.kind, label: FD_MSG_KINDS[x.kind] || 'Official Notice', labelBn: FD_MSG_META[fdKind(x.kind)].bn, emoji: FD_MSG_META[fdKind(x.kind)].emoji, color: FD_MSG_META[fdKind(x.kind)].color, urgent: !!FD_MSG_META[fdKind(x.kind)].urgent, sender: x.sender || 'QVMPXT', title: x.title, body: x.body, at: x.at, seal: 'QVMPXT Core High-Command' })), push: { publicKey: (await fdVapid(env)).pub }, at: now });
   }
   return null;
 }
@@ -2497,8 +2525,11 @@ async function fdLive(env) {
 const n0 = (v) => Number(v) || 0;
 const fdOrgFull = async (env, id) => { const o = await fdOrgView(env, id), r = await fdOrgRow(env, id); return { ...o, vip: fdVip(r), vipUntil: r.vip_until, lockedFeatures: parse(r.locked, []), lockReason: r.lock_reason, email: r.email, vipSince: r.vip_since || '', vipPrev: r.vip_prev ?? null }; };
 async function fdCommandView(env, id) {
+  const row = await fdOne(env, 'SELECT id,project,external_id,created FROM founder_orgs WHERE id=?', id);
+  const inbox = row ? { messages: await fdOrgMsgs(env, row, 8), devices: (await fdOne(env, 'SELECT COUNT(*) n FROM founder_push WHERE org=?', row.id)).n, token: await fdInboxToken(env, row.id) } : null;
   const institution = await fdOrgFull(env, id), pr = await fdOne(env, 'SELECT cmd_at FROM founder_projects WHERE id=?', institution.project);
-  return { institution, commandsReadAt: (pr && pr.cmd_at) || 0,
+  if (inbox && row.external_id) { const pr = await fdOne(env, 'SELECT id,name,url FROM founder_projects WHERE id=?', row.project), link = pr && fdApp(env, pr); if (link) inbox.app = { name: pr.name, ...await fdAppCall(link, { dry: true, target: row.external_id }) }; }
+  return { institution, inbox, commandsReadAt: (pr && pr.cmd_at) || 0,
     payments: await fdAll(env, 'SELECT id,amount,currency,method,ref,at,voids FROM founder_payments WHERE org=? ORDER BY at DESC LIMIT 50', id),
     activity: await fdAll(env, 'SELECT src,text,at FROM founder_activity WHERE org=? ORDER BY at DESC LIMIT 30', id) };
 }
@@ -2578,17 +2609,47 @@ async function fdCommand(env, req, ctx, url, key, m, path, b) {
     } else return fail(400, 'Unknown command');
     return json(await fdCommandView(env, o.id));
   }
-  if (key === 'GET /messages') return json({ messages: await fdAll(env, 'SELECT * FROM founder_msgs ORDER BY at DESC LIMIT 60'), kinds: FD_MSG_KINDS });
+  if (key === 'GET /messages') { background(ctx, fdPushTick(env, true)); return json({ messages: await fdMsgList(env), kinds: FD_MSG_KINDS, meta: FD_MSG_META }); }
+  if (key === 'GET /push/reach') {
+    const project = fdStr(url.searchParams.get('project'), 60); let target = fdStr(url.searchParams.get('target'), 80) || '*';
+    const out = await fdReach(env, baseOf(env, url), project, target), pr = await fdOne(env, 'SELECT id,name,url FROM founder_projects WHERE id=?', project), link = pr && fdApp(env, pr);
+    if (link) { if (target !== '*') { const o = await fdOne(env, "SELECT external_id FROM founder_orgs WHERE project=? AND id=? AND external_id!=''", project, target); if (o) target = o.external_id; } out.app = { name: pr.name, ...await fdAppCall(link, { dry: true, target }) }; }
+    return json(out);
+  }
+  if (key === 'POST /push/relink') {
+    const o = await fdOrgRow(env, fdStr(b.org, 60));
+    await fdRun(env, 'INSERT INTO founder_kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', 'inboxv:' + o.id, rid(8));
+    await fdRun(env, "DELETE FROM founder_push WHERE org=? AND source='inbox'", o.id);
+    await fdAudit(env, req, 'inbox.relink', o.name, 'old inbox link and its devices removed', o.project);
+    return json({ ok: true, link: `${baseOf(env, url)}/inbox#t=${await fdInboxToken(env, o.id)}` });
+  }
   if (key === 'POST /messages') {
-    const kind = FD_MSG_KINDS[b.kind] ? b.kind : 'notice', title = fdStr(b.title, 120), body = fdStr(b.body, 2000), project = fdStr(b.project, 60), target = fdStr(b.target, 80) || '*';
-    if (!title || !body) return fail(400, 'Write a title and a message'); if (!await fdOne(env, 'SELECT 1 x FROM founder_projects WHERE id=?', project)) return fail(404, 'Project not found');
-    const id = rid(); let mails = 0;
-    await fdRun(env, 'INSERT INTO founder_msgs(id,project,target,kind,title,body,at) VALUES(?,?,?,?,?,?,?)', id, project, target, kind, title, body, now);
+    const kind = fdKind(b.kind), title = fdStr(b.title, 120), body = fdStr(b.body, 2000), project = fdStr(b.project, 60); let target = fdStr(b.target, 80) || '*';
+    if (!title || !body) return fail(400, 'Write a title and a message');
+    const pr = await fdOne(env, 'SELECT id,name,url FROM founder_projects WHERE id=?', project); if (!pr) return fail(404, 'Project not found');
+    if (target !== '*') { const o = await fdOne(env, "SELECT external_id FROM founder_orgs WHERE project=? AND id=? AND external_id!=''", project, target); if (o) target = o.external_id; }   // the project app knows its own ids
+    const link = fdApp(env, pr);
+    const sender = b.sender === 'QVMPXT' ? 'QVMPXT' : fdStr(pr.name, 40) || 'QVMPXT', base = baseOf(env, url);
+    const id = rid(12); let mails = 0;
+    await fdRun(env, 'INSERT INTO founder_msgs(id,project,target,kind,title,body,at,sender) VALUES(?,?,?,?,?,?,?,?)', id, project, target, kind, title, body, now, sender);
+    await fdRun(env, 'INSERT INTO founder_kv(k,v) VALUES(?,?) ON CONFLICT(k) DO UPDATE SET v=excluded.v', 'base', base);
+    const queued = await fdEnqueue(env, id, project, target), devices = (queued.meta && queued.meta.changes) || 0;
+    await fdRun(env, 'DELETE FROM founder_dlv WHERE at<?', now - 90 * 86400000);
+    if (devices) await fdDrain(env).catch(() => {});
     if (b.email) {
-      const rows = await fdAll(env, "SELECT email,name FROM founder_orgs WHERE project=? AND email!='' AND status!='kicked' AND (?='*' OR external_id=? OR id=?) LIMIT 100", project, target, target, target);
-      for (const r of rows) if (await sendMail(env, r.email, `[${FD_MSG_KINDS[kind]}] ${title}`, mailHtml('QVMPXT Core High-Command', FD_MSG_KINDS[kind], `Dear ${r.name}, ${body}`, '', ''))) mails++;
+      const rows = await fdAll(env, "SELECT o.id,o.email,o.name,k.v ver FROM founder_orgs o LEFT JOIN founder_kv k ON k.k='inboxv:'||o.id WHERE o.project=? AND o.email!='' AND o.status!='kicked' AND (?='*' OR o.external_id=? OR o.id=?) LIMIT 100", project, target, target, target), secret = await fdInboxSecret(env);
+      for (const r of rows) if (await sendMail(env, r.email, `[${FD_MSG_KINDS[kind]}] ${title}`, mailHtml(sender + ' · QVMPXT Core High-Command', `${FD_MSG_META[kind].emoji} ${FD_MSG_META[kind].bn} · ${title}`, `Dear ${r.name}, ${body}`, link ? link.base : `${base}/inbox#t=${await fdInboxToken(env, r.id, secret, r.ver || '')}`, link ? sender + ' অ্যাপ খুলুন' : 'অফিসিয়াল ইনবক্স খুলুন'))) mails++;
+      if (mails) await fdRun(env, 'UPDATE founder_msgs SET emailed=? WHERE id=?', mails, id);
     }
-    await fdAudit(env, req, 'message.send', FD_MSG_KINDS[kind] + ' → ' + target, title, project); return json({ ok: true, id, emailed: mails });
+    let app = null;
+    if (link) {
+      const meta = FD_MSG_META[kind], j = await fdAppCall(link, { message: { id, target, type: kind, label: meta.label, labelBn: meta.bn, emoji: meta.emoji, color: meta.color, urgent: !!meta.urgent, sender, title, body, at: now, noMail: mails > 0 } });
+      const res = j.ok && Array.isArray(j.results) ? j.results : [];
+      if (res.length) await fdAppReport(env, project, res.filter((x) => x.sent > 0).map((x) => ({ id, external_id: x.external_id, event: 'sent', n: x.sent })));
+      app = { ok: !!j.ok, why: j.why || '', on: j.on !== false, sent: res.reduce((a, x) => a + (+x.sent || 0), 0), queued: res.reduce((a, x) => a + (+x.queued || 0), 0), box: j.box || null };
+    }
+    const st = await fdOne(env, "SELECT COALESCE(SUM(status='sent'),0) sent, COALESCE(SUM(status='queued'),0) queued FROM founder_dlv WHERE msg=?", id);
+    await fdAudit(env, req, 'message.send', FD_MSG_KINDS[kind] + ' → ' + target, title, project); return json({ ok: true, id, emailed: mails, devices, pushed: st.sent, queued: st.queued, app });
   }
   return null;
 }
@@ -2680,12 +2741,354 @@ async function fdRenewals(env) {
   };
 }
 
+// ---------- payment inbox ----------
+// Payments waiting for approval in a project (ClasSphera lists them in every sync). The founder's decision is kept here and
+// handed back to the project with its next poll; the project only changes a payment that is still pending, so repeating is harmless.
+let FD_PAYQ = false;
+async function fdPayqInit(env) {
+  if (FD_PAYQ) return;
+  await fdRun(env, "CREATE TABLE IF NOT EXISTS founder_payq(key TEXT PRIMARY KEY,project TEXT,pid TEXT,sub TEXT,org TEXT,gateway TEXT,item TEXT,usd REAL,txid TEXT,at TEXT,status TEXT DEFAULT 'pending',decision TEXT DEFAULT '',decided_at INTEGER DEFAULT 0,outcome TEXT DEFAULT '',seen INTEGER DEFAULT 0,resolved_at INTEGER DEFAULT 0)");
+  FD_PAYQ = true;
+}
+async function fdPayqSync(env, pr, list, now) {
+  await fdPayqInit(env);
+  const db = fdDb(env), rows = list.slice(0, 100).map((x) => ({ pid: fdStr(x && x.id, 60), sub: fdStr(x && x.sub, 80), org: fdStr(x && x.name, 140), gateway: fdStr(x && x.gateway, 40), item: fdStr(x && x.item, 120), usd: fdNum(x && x.usd, 'usd', 1e7), txid: fdStr(x && x.txid, 80), at: fdStr(x && x.at, 40) })).filter((r) => r.pid);
+  const writes = rows.map((r) => db.prepare("INSERT INTO founder_payq(key,project,pid,sub,org,gateway,item,usd,txid,at,seen) VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(key) DO UPDATE SET org=excluded.org,gateway=excluded.gateway,item=excluded.item,usd=excluded.usd,txid=excluded.txid,seen=excluded.seen,decision=CASE WHEN founder_payq.status='resolved' THEN '' ELSE founder_payq.decision END,status='pending'").bind(pr.id + ':' + r.pid, pr.id, r.pid, r.sub, r.org, r.gateway, r.item, r.usd, r.txid, r.at, now));
+  // what is no longer listed has been settled: by the decision made here, or by someone in the project itself
+  writes.push(db.prepare("UPDATE founder_payq SET status='resolved',resolved_at=?,outcome=CASE decision WHEN 'approve' THEN 'approved' WHEN 'reject' THEN 'rejected' ELSE 'other' END WHERE project=? AND status='pending' AND seen<?").bind(now, pr.id, now));
+  writes.push(db.prepare("DELETE FROM founder_payq WHERE status='resolved' AND resolved_at<?").bind(now - 90 * 86400000));
+  await db.batch(writes);
+}
+async function fdPayqList(env) {
+  await fdPayqInit(env);
+  const pending = await fdAll(env, "SELECT key,project,pid,sub,org,gateway,item,usd,txid,at,decision,decided_at FROM founder_payq WHERE status='pending' ORDER BY at ASC LIMIT 200");
+  const recent = await fdAll(env, "SELECT key,project,org,gateway,item,usd,txid,outcome,decision,resolved_at FROM founder_payq WHERE status='resolved' AND resolved_at>? ORDER BY resolved_at DESC LIMIT 40", Date.now() - 30 * 86400000);
+  const month = new Date().toISOString().slice(0, 7);
+  return { asOf: Date.now(), pending, recent, value: fdRound(pending.reduce((a, x) => a + (x.usd || 0), 0)), approvedMonth: recent.filter((x) => x.outcome === 'approved' && new Date(x.resolved_at).toISOString().slice(0, 7) === month).length };
+}
+async function fdPayqDecide(env, req, b) {
+  await fdPayqInit(env);
+  const key = fdStr(b.key, 120), d = fdStr(b.decision, 10);
+  if (!['approve', 'reject', 'none'].includes(d)) return fail(400, 'Choose approve, reject or none');
+  const row = await fdOne(env, "SELECT * FROM founder_payq WHERE key=? AND status='pending'", key);
+  if (!row) return fail(404, 'This payment is no longer waiting. Refresh the inbox.');
+  await fdRun(env, 'UPDATE founder_payq SET decision=?,decided_at=? WHERE key=?', d === 'none' ? '' : d, d === 'none' ? 0 : Date.now(), key);
+  await fdAudit(env, req, 'payment.' + (d === 'none' ? 'undo' : d), row.org, `${row.item} · $${row.usd} · ${row.gateway} · ${row.txid}`, row.project);
+  return { ok: true };
+}
+async function fdPayqOrders(env, project) {
+  await fdPayqInit(env);
+  return (await fdAll(env, "SELECT pid,decision FROM founder_payq WHERE project=? AND status='pending' AND decision IN ('approve','reject') LIMIT 20", project)).map((r) => ({ id: r.pid, action: r.decision }));
+}
+// ---------- panic switch ----------
+// One ladder for the whole platform: calm, freeze sign-ups, maintenance, lockdown. It only sets the flags the project already obeys.
+const FD_LEVELS = ['calm', 'freeze', 'maintenance', 'lockdown'];
+async function fdPanicSweep(env) {
+  await fdRun(env, "UPDATE founder_projects SET lockdown=0,maintenance=0,signups_off=0,panic_until=0,panic_reason='' WHERE panic_until>0 AND panic_until<?", Date.now());
+}
+async function fdPanicState(env) {
+  await fdPanicSweep(env); await fdPayqInit(env);
+  const rows = await fdAll(env, 'SELECT id,name,lockdown,maintenance,signups_off,panic_until,panic_reason,panic_at,last_sync FROM founder_projects ORDER BY name');
+  const hist = await fdAll(env, "SELECT at,action,target,detail,project FROM founder_audit WHERE action LIKE 'panic.%' ORDER BY seq DESC LIMIT 15");
+  const pend = await fdOne(env, "SELECT COUNT(*) AS n FROM founder_payq WHERE status='pending'");
+  return { asOf: Date.now(), payPending: pend ? pend.n : 0, history: hist, projects: rows.map((r) => ({ id: r.id, name: r.name, level: r.lockdown ? 'lockdown' : r.maintenance ? 'maintenance' : r.signups_off ? 'freeze' : 'calm', until: r.panic_until || 0, reason: r.panic_reason || '', since: r.panic_at || 0, lastSync: r.last_sync || 0 })) };
+}
+async function fdPanicSet(env, req, b) {
+  const level = fdStr(b.level, 12), mins = Math.max(0, Math.min(1440, Math.round(Number(b.minutes) || 0))), reason = fdStr(b.reason, 200);
+  if (!FD_LEVELS.includes(level)) return fail(400, 'Unknown level');
+  const targets = b.project && b.project !== '*' ? await fdAll(env, 'SELECT id,name FROM founder_projects WHERE id=?', fdStr(b.project, 60)) : await fdAll(env, 'SELECT id,name FROM founder_projects');
+  if (!targets.length) return fail(404, 'Project not found');
+  const now = Date.now(), until = level !== 'calm' && mins ? now + mins * 60000 : 0;
+  for (const t of targets) {
+    await fdRun(env, 'UPDATE founder_projects SET lockdown=?,maintenance=?,signups_off=?,panic_until=?,panic_reason=?,panic_at=? WHERE id=?', level === 'lockdown' ? 1 : 0, level === 'maintenance' ? 1 : 0, level === 'freeze' ? 1 : 0, until, level === 'calm' ? '' : reason, level === 'calm' ? 0 : now, t.id);
+    await fdAudit(env, req, 'panic.' + level, t.name, (mins && level !== 'calm' ? mins + ' min · ' : level === 'calm' ? '' : 'until switched off · ') + reason, t.id);
+  }
+  return { ok: true, level, until };
+}
+
+// =====================================================================================================================
+// OFFICIAL PUSH + INBOX (additive). 11 High-Command message kinds, standard Web Push (RFC 8030 / 8291 / 8292) with no
+// outside service or library, a private "Official Inbox" page per institution, delivery and read receipts.
+//   Public  GET /inbox   GET /inbox-sw.js   GET /inbox.webmanifest   /api/inbox/{data,subscribe,unsubscribe,read,ack}
+//   Project GET /api/projects/push-key       POST /api/projects/push-subscriptions {external_id, subscription, remove?}
+// Optional variables: PUSH_SUBJECT (mailto: or https: contact for push services), PUSH_BATCH (pushes per request, default 12;
+// raise it to 40 or more on the Workers Paid plan). Signing keys are created once and kept in D1 (table founder_kv).
+// =====================================================================================================================
+const FD_MSG_META = {
+  notice: { label: 'Official Notice', bn: 'অফিসিয়াল নোটিশ', emoji: '📢', color: '#6366F1' },
+  payment: { label: 'Payment Reminder', bn: 'পেমেন্ট রিমাইন্ডার', emoji: '💳', color: '#F59E0B', urgent: true },
+  appreciation: { label: 'Appreciation & Praise', bn: 'বিশেষ প্রশংসা', emoji: '🌟', color: '#10B981' },
+  warning: { label: 'Red Warning', bn: 'জরুরি সতর্কবার্তা', emoji: '🚨', color: '#F43F5E', urgent: true },
+  gift: { label: 'Special Gift', bn: 'বিশেষ উপহার', emoji: '🎁', color: '#EC4899' },
+  greeting: { label: 'Warm Greetings', bn: 'শুভেচ্ছা বার্তা', emoji: '💐', color: '#14B8A6' },
+  congrats: { label: 'Congratulations', bn: 'অভিনন্দন', emoji: '🎉', color: '#8B5CF6' },
+  festival: { label: 'Festival Wishes', bn: 'উৎসবের শুভেচ্ছা', emoji: '🌙', color: '#EAB308' },
+  update: { label: 'Product Update', bn: 'নতুন আপডেট', emoji: '🚀', color: '#06B6D4' },
+  offer: { label: 'Exclusive Offer', bn: 'বিশেষ অফার', emoji: '🏷️', color: '#F97316' },
+  invitation: { label: 'Invitation', bn: 'আমন্ত্রণ', emoji: '💌', color: '#3B82F6' },
+};
+const FD_MSG_KINDS = Object.fromEntries(Object.entries(FD_MSG_META).map(([k, v]) => [k, v.label]));
+const fdKind = (k) => (Object.prototype.hasOwnProperty.call(FD_MSG_META, k) ? k : 'notice');
+const FD_PUSH_TTL = 28 * 86400;   // an offline device receives the message when it comes back, for up to 28 days
+const FD_BACKOFF = [60000, 300000, 1800000, 7200000, 21600000];
+const FD_BADGE = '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';
+
+async function fdKv(env, k, make) {
+  let r = await fdOne(env, 'SELECT v FROM founder_kv WHERE k=?', k);
+  if (!r && make) { await fdRun(env, 'INSERT OR IGNORE INTO founder_kv(k,v) VALUES(?,?)', k, await make()); r = await fdOne(env, 'SELECT v FROM founder_kv WHERE k=?', k); }
+  return r ? r.v : '';
+}
+async function fdVapid(env) {
+  return JSON.parse(await fdKv(env, 'vapid', async () => {
+    const pair = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+    return JSON.stringify({ pub: b64u(await crypto.subtle.exportKey('raw', pair.publicKey)), jwk: await crypto.subtle.exportKey('jwk', pair.privateKey) });
+  }));
+}
+const fdInboxSecret = (env) => fdKv(env, 'inbox_secret', async () => b64u(crypto.getRandomValues(new Uint8Array(32))));
+async function fdInboxToken(env, orgId, secret, ver) {
+  secret = secret || await fdInboxSecret(env); if (ver === undefined) ver = await fdKv(env, 'inboxv:' + orgId);
+  return orgId + '.' + (await hmac(secret, 'inbox:' + orgId + ':' + (ver || ''))).slice(0, 32);
+}
+async function fdInboxOrg(env, token) {
+  const t = String(token || ''), id = t.split('.')[0];
+  if (!/^[\w-]{1,60}$/.test(id) || !safeEq(t, await fdInboxToken(env, id))) throw httpErr(404, 'This inbox link is not valid any more. Ask QVMPXT for a new one.');
+  const o = await fdOne(env, 'SELECT o.id,o.project,o.external_id,o.name,o.status,o.created,p.name pname FROM founder_orgs o LEFT JOIN founder_projects p ON p.id=o.project WHERE o.id=?', id);
+  if (!o || o.status === 'kicked') throw httpErr(410, 'This inbox is closed.');
+  return o;
+}
+
+// only real browser push services are ever contacted
+function fdEndpointOk(v) {
+  try {
+    const u = new URL(v);
+    return u.protocol === 'https:' && !u.username && !u.password && !u.port && v.length <= 1000
+      && /(^|\.)(fcm\.googleapis\.com|android\.googleapis\.com|push\.services\.mozilla\.com|notify\.windows\.com|push\.apple\.com)$/.test(u.hostname);
+  } catch { return false; }
+}
+function fdSubClean(s) {
+  const endpoint = String((s && s.endpoint) || ''), p256dh = String((s && s.keys && s.keys.p256dh) || ''), auth = String((s && s.keys && s.keys.auth) || '');
+  if (!fdEndpointOk(endpoint) || !/^[A-Za-z0-9_-]{87}=?$/.test(p256dh) || !/^[A-Za-z0-9_-]{22}(==)?$/.test(auth)) throw httpErr(400, 'This browser sent an unusable push subscription');
+  return { endpoint, p256dh, auth };
+}
+async function fdSubSave(env, o, s, source) {
+  const id = await sha(s.endpoint + '|' + o.id), now = Date.now();
+  const fresh = !await fdOne(env, 'SELECT 1 x FROM founder_push WHERE id=?', id);
+  await fdRun(env, 'INSERT INTO founder_push(id,project,org,source,endpoint,p256dh,auth,created) VALUES(?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET p256dh=excluded.p256dh,auth=excluded.auth,source=excluded.source,fails=0', id, o.project, o.id, source, s.endpoint, s.p256dh, s.auth, now);
+  await fdRun(env, 'DELETE FROM founder_push WHERE org=?1 AND id NOT IN (SELECT id FROM founder_push WHERE org=?1 ORDER BY created DESC LIMIT 30)', o.id);
+  return { id, fresh };
+}
+
+// ---------- Web Push: payload encryption (aes128gcm) and VAPID signature ----------
+const fdCat = (...a) => { const out = new Uint8Array(a.reduce((n, x) => n + x.length, 0)); let i = 0; for (const x of a) { out.set(x, i); i += x.length; } return out; };
+const fdMac = async (k, d) => new Uint8Array(await hmacRaw(k, d));
+async function fdEncrypt(sub, text) {
+  const uaPub = unb64u(sub.p256dh), authSecret = unb64u(sub.auth);
+  const ua = await crypto.subtle.importKey('raw', uaPub, { name: 'ECDH', namedCurve: 'P-256' }, false, []);
+  const as = await crypto.subtle.generateKey({ name: 'ECDH', namedCurve: 'P-256' }, true, ['deriveBits']);
+  const asPub = new Uint8Array(await crypto.subtle.exportKey('raw', as.publicKey));
+  const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: ua }, as.privateKey, 256));
+  const ikm = await fdMac(await fdMac(authSecret, shared), fdCat(enc.encode('WebPush: info\0'), uaPub, asPub, new Uint8Array([1])));
+  const salt = crypto.getRandomValues(new Uint8Array(16)), prk = await fdMac(salt, ikm);
+  const cek = (await fdMac(prk, enc.encode('Content-Encoding: aes128gcm\0\x01'))).slice(0, 16), nonce = (await fdMac(prk, enc.encode('Content-Encoding: nonce\0\x01'))).slice(0, 12);
+  const key = await crypto.subtle.importKey('raw', cek, 'AES-GCM', false, ['encrypt']);
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv: nonce }, key, fdCat(enc.encode(text), new Uint8Array([2]))));
+  return fdCat(salt, new Uint8Array([0, 0, 16, 0, 65]), asPub, ct);
+}
+async function fdVapidHeader(vapid, endpoint, subject, cache) {
+  const aud = new URL(endpoint).origin; if (cache.has(aud)) return cache.get(aud);
+  const part = (o) => b64u(enc.encode(JSON.stringify(o))), head = part({ typ: 'JWT', alg: 'ES256' }) + '.' + part({ aud, exp: Math.floor(Date.now() / 1000) + 43200, sub: subject });
+  const key = await crypto.subtle.importKey('jwk', vapid.jwk, { name: 'ECDSA', namedCurve: 'P-256' }, false, ['sign']);
+  const v = `vapid t=${head}.${b64u(await crypto.subtle.sign({ name: 'ECDSA', hash: 'SHA-256' }, key, enc.encode(head)))}, k=${vapid.pub}`;
+  cache.set(aud, v); return v;
+}
+async function fdPushOne(vapid, subject, cache, sub, payload, urgent) {
+  try {
+    const r = await fetch(sub.endpoint, { method: 'POST', redirect: 'manual', signal: AbortSignal.timeout(8000), body: await fdEncrypt(sub, JSON.stringify(payload)),
+      headers: { authorization: await fdVapidHeader(vapid, sub.endpoint, subject, cache), 'content-encoding': 'aes128gcm', 'content-type': 'application/octet-stream', ttl: String(FD_PUSH_TTL), urgency: urgent ? 'high' : 'normal' } });
+    return r.status;
+  } catch { return 0; }
+}
+const fdClip = (s, bytes) => { let out = '', n = 0; for (const c of String(s)) { n += enc.encode(c).length; if (n > bytes) return out + '…'; out += c; } return out; };
+function fdPayload(msg, extra) {
+  const k = fdKind(msg.kind), meta = FD_MSG_META[k], sender = msg.sender || 'QVMPXT';
+  return { v: 1, id: msg.id, kind: k, sender, emoji: meta.emoji, color: meta.color, label: meta.label, labelBn: meta.bn, urgent: !!meta.urgent,
+    title: fdClip(`${sender} · ${meta.emoji} ${msg.title}`, 220), body: fdClip(`${meta.bn}\n${msg.body}`, 1600), at: msg.at, ...extra };
+}
+async function fdSubject(env) {
+  const s = String(env.PUSH_SUBJECT || ''); if (/^(mailto:|https:\/\/)/.test(s)) return s;
+  const base = String(env.PUBLIC_URL || '') || await fdKv(env, 'base');
+  return /^https:\/\//.test(base) ? base : emailOk(env.OWNER_EMAIL) ? 'mailto:' + env.OWNER_EMAIL : 'https://qvmpxt.org';
+}
+// sends what is waiting. The claim is one atomic statement, so two requests never push the same delivery twice.
+async function fdDrain(env) {
+  const now = Date.now(), batch = Math.max(1, Math.min(90, Number(env.PUSH_BATCH) || 12));
+  const jobs = await fdAll(env, "UPDATE founder_dlv SET next_at=?1,tries=tries+1 WHERE id IN (SELECT id FROM founder_dlv WHERE status='queued' AND next_at<=?2 ORDER BY at LIMIT ?3) RETURNING id,msg,sub,org,tries", now + 90000, now, batch);
+  if (!jobs.length) return 0;
+  const marks = (a) => a.map(() => '?').join(','), ids = (f) => [...new Set(jobs.map(f))];
+  const m = ids((j) => j.msg), s = ids((j) => j.sub), g = ids((j) => j.org);
+  const msgs = new Map((await fdAll(env, `SELECT * FROM founder_msgs WHERE id IN (${marks(m)})`, ...m)).map((x) => [x.id, x]));
+  const subs = new Map((await fdAll(env, `SELECT * FROM founder_push WHERE id IN (${marks(s)})`, ...s)).map((x) => [x.id, x]));
+  const orgs = new Map((await fdAll(env, `SELECT id,status FROM founder_orgs WHERE id IN (${marks(g)})`, ...g)).map((x) => [x.id, x]));
+  const vapid = await fdVapid(env), subject = await fdSubject(env), secret = await fdInboxSecret(env), cache = new Map(), db = fdDb(env), writes = [], links = new Map();
+  const vers = new Map((await fdAll(env, `SELECT k,v FROM founder_kv WHERE k IN (${marks(g)})`, ...g.map((x) => 'inboxv:' + x))).map((x) => [x.k.slice(7), x.v]));
+  for (const id of g) links.set(id, await fdInboxToken(env, id, secret, vers.get(id) || ''));
+  const end = (j, status, code) => writes.push(db.prepare('UPDATE founder_dlv SET status=?,code=?,sent_at=? WHERE id=?').bind(status, code, status === 'sent' ? Date.now() : 0, j.id));
+  const work = async (j) => {
+    const msg = msgs.get(j.msg), sub = subs.get(j.sub), o = orgs.get(j.org);
+    if (!msg || !sub || !o || o.status === 'kicked') return end(j, 'cancelled', 0);
+    const url = sub.source === 'inbox' ? `/inbox?m=${msg.id}#t=${links.get(j.org)}` : `/?qvmsg=${msg.id}`;
+    const code = await fdPushOne(vapid, subject, cache, sub, fdPayload(msg, { url, receipt: j.id }), !!FD_MSG_META[fdKind(msg.kind)].urgent);
+    if (code >= 200 && code < 300) { end(j, 'sent', code); writes.push(db.prepare('UPDATE founder_push SET ok_at=?,fails=0 WHERE id=?').bind(Date.now(), sub.id)); }
+    else if (code === 404 || code === 410) { end(j, 'gone', code); writes.push(db.prepare('DELETE FROM founder_push WHERE id=?').bind(sub.id)); }
+    else if ((code === 0 || code === 429 || code >= 500) && j.tries <= FD_BACKOFF.length) writes.push(db.prepare('UPDATE founder_dlv SET next_at=?,code=? WHERE id=?').bind(Date.now() + FD_BACKOFF[j.tries - 1], code, j.id));
+    else { end(j, 'failed', code); writes.push(db.prepare('UPDATE founder_push SET fails=fails+1 WHERE id=?').bind(sub.id)); }
+  };
+  for (let i = 0; i < jobs.length; i += 6) await Promise.all(jobs.slice(i, i + 6).map(work));
+  if (writes.length) await db.batch(writes);
+  return jobs.length;
+}
+let FD_TICK = 0;
+async function fdPushTick(env, force) {
+  if (!fdDb(env) || (!force && Date.now() - FD_TICK < 30000)) return;
+  FD_TICK = Date.now(); await fdDrain(env);   // no schema work on visitor traffic; before the first founder or inbox request there is nothing to send
+}
+// one delivery row for every registered device of every recipient
+const fdEnqueue = (env, msgId, project, target) => fdRun(env, "INSERT INTO founder_dlv(id,msg,sub,org,status,tries,next_at,at) SELECT lower(hex(randomblob(16))),?1,s.id,s.org,'queued',0,0,?2 FROM founder_push s JOIN founder_orgs o ON o.id=s.org WHERE s.project=?3 AND o.status!='kicked' AND (?4='*' OR o.external_id=?4 OR o.id=?4)", msgId, Date.now(), project, target);
+// ---------- project apps: a connected app (ClasSphera) delivers through the push permission its own users already gave ----------
+function fdApp(env, pr) {
+  const id = String((pr && pr.id) || ''), key = /^[a-z0-9-]+$/.test(id) ? String(env['FOUNDER_SYNC_KEY_' + id.toUpperCase().replace(/-/g, '_')] || '') : '';
+  if (key.length < 32) return null;
+  let base = id === 'classphera' ? 'https://classphera.pages.dev' : '';
+  try { const u = new URL(String(pr.url || '')); if (u.protocol === 'https:') base = u.origin; } catch {}
+  return base ? { base, key } : null;
+}
+async function fdAppCall(app, body) {
+  try {
+    const r = await fetch(app.base + '/api/qv/push', { method: 'POST', headers: { authorization: 'Bearer ' + app.key, 'content-type': 'application/json' }, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(body.dry ? 6000 : 12000) });
+    const j = await r.json().catch(() => null);
+    return r.ok && j && j.ok ? j : { ok: false, why: r.status === 403 ? 'key' : r.status === 404 || r.ok ? 'old' : 'error' };
+  } catch { return { ok: false, why: 'network' }; }
+}
+// one row per app device, so the ordinary delivery statistics cover the app too; the ids are fixed, so reports in any order never double count
+const fdAppRow = (db, msg, org, i, ack) => db.prepare("INSERT OR IGNORE INTO founder_dlv(id,msg,sub,org,status,tries,next_at,at,sent_at,ack_at) VALUES(?,?,'app',?,'sent',1,0,?,?,?)").bind(`app:${msg}:${org}:${i}`, msg, org, Date.now(), Date.now(), ack || 0);
+async function fdAppReport(env, project, items) {
+  const list = (Array.isArray(items) ? items : []).slice(0, 20).map((x) => ({ id: fdStr(x && x.id, 40), ext: fdStr(x && x.external_id, 80), event: String((x && x.event) || ''), n: Math.max(1, Math.min(60, parseInt(x && x.n, 10) || 1)) })).filter((x) => x.id && x.ext);
+  if (!list.length) return;
+  const marks = (a) => a.map(() => '?').join(','), ids = [...new Set(list.map((x) => x.id))], exts = [...new Set(list.map((x) => x.ext))];
+  const msgs = new Set((await fdAll(env, `SELECT id FROM founder_msgs WHERE project=? AND id IN (${marks(ids)})`, project, ...ids)).map((x) => x.id));
+  const orgs = new Map((await fdAll(env, `SELECT id,external_id FROM founder_orgs WHERE project=? AND external_id IN (${marks(exts)})`, project, ...exts)).map((x) => [x.external_id, x.id]));
+  const db = fdDb(env), writes = [];
+  for (const x of list) {
+    const org = orgs.get(x.ext); if (!org || !msgs.has(x.id)) continue;
+    if (x.event === 'sent') for (let i = 0; i < x.n && writes.length < 40; i++) writes.push(fdAppRow(db, x.id, org, i));
+    else if (x.event === 'read') writes.push(db.prepare('INSERT OR IGNORE INTO founder_reads(msg,org,at) VALUES(?,?,?)').bind(x.id, org, Date.now()));
+    else if (x.event === 'delivered') {
+      const u = await fdRun(env, "UPDATE founder_dlv SET ack_at=? WHERE id=(SELECT id FROM founder_dlv WHERE msg=? AND org=? AND sub='app' AND ack_at=0 LIMIT 1)", Date.now(), x.id, org);
+      if (!(u.meta && u.meta.changes)) { const c = await fdOne(env, "SELECT COUNT(*) n FROM founder_dlv WHERE msg=? AND org=? AND sub='app'", x.id, org); await fdAppRow(db, x.id, org, c.n, Date.now()).run(); }
+    }
+  }
+  if (writes.length) await db.batch(writes);
+}
+async function fdMsgList(env) {
+  const messages = await fdAll(env, 'SELECT * FROM founder_msgs ORDER BY at DESC LIMIT 60');
+  const stats = new Map((await fdAll(env, "SELECT msg,COUNT(*) devices,SUM(status='sent' OR ack_at>0) sent,SUM(ack_at>0) delivered,SUM(status='queued') queued,SUM(status IN ('failed','gone')) failed FROM founder_dlv WHERE msg IN (SELECT id FROM founder_msgs ORDER BY at DESC LIMIT 60) GROUP BY msg")).map((x) => [x.msg, x]));
+  const reads = new Map((await fdAll(env, 'SELECT msg,COUNT(*) n FROM founder_reads WHERE msg IN (SELECT id FROM founder_msgs ORDER BY at DESC LIMIT 60) GROUP BY msg')).map((x) => [x.msg, x.n]));
+  return messages.map((x) => ({ ...x, push: stats.get(x.id) || { devices: 0, sent: 0, delivered: 0, queued: 0, failed: 0 }, reads: reads.get(x.id) || 0 }));
+}
+async function fdReach(env, base, project, target) {
+  const rows = await fdAll(env, "SELECT o.id,o.name,(SELECT COUNT(*) FROM founder_push s WHERE s.org=o.id) devices FROM founder_orgs o WHERE o.project=?1 AND o.status!='kicked' AND (?2='*' OR o.external_id=?2 OR o.id=?2) ORDER BY devices DESC,o.name LIMIT 500", project, target);
+  const out = { institutions: rows.length, reachable: rows.filter((r) => r.devices).length, devices: rows.reduce((a, r) => a + r.devices, 0) };
+  if (target !== '*' && rows.length === 1) { out.org = { id: rows[0].id, name: rows[0].name }; out.link = `${base}/inbox#t=${await fdInboxToken(env, rows[0].id)}`; }
+  return out;
+}
+async function fdOrgMsgs(env, o, limit) {
+  return fdAll(env, "SELECT m.id,m.kind,m.title,m.body,m.sender,m.at,m.target,(SELECT at FROM founder_reads r WHERE r.msg=m.id AND r.org=?1) read_at,(SELECT COUNT(*) FROM founder_dlv d WHERE d.msg=m.id AND d.org=?1 AND d.ack_at>0) delivered FROM founder_msgs m WHERE m.project=?2 AND (m.target=?1 OR (?3!='' AND m.target=?3) OR (m.target='*' AND m.at>=?4)) AND m.at>?5 ORDER BY m.at DESC LIMIT ?6",
+    o.id, o.project, o.external_id || '', (o.created || 0) - 30 * 86400000, Date.now() - 180 * 86400000, limit);
+}
+
+// ---------- public inbox API (the private link is the key; nothing else is readable with it) ----------
+async function fdInboxApi(req, env, ctx, url) {
+  if (!fdDb(env)) return fail(503, 'Database is not bound');
+  // the full schema check costs many queries: run it only when the tables are really missing
+  await fdOne(env, 'SELECT sender FROM founder_msgs LIMIT 1').catch(() => fdInit(env));
+  const p = url.pathname.slice('/api/inbox/'.length), open = p === 'ack';   // the receipt may come from a project's own service worker
+  const allow = (res) => { if (!open) return res; const h = new Headers(res.headers); h.set('access-control-allow-origin', '*'); return new Response(res.body, { status: res.status, headers: h }); };
+  if (req.method !== 'POST') return fail(405, 'Use POST');
+  if (limited(req, open ? 'inboxack' : 'inbox', open ? 120 : 60, 60000)) return allow(fail(429, 'Too many requests. Try again in a minute.'));
+  const text = await req.text(); if (text.length > 6000) return fail(413, 'Payload too large');
+  const b = parse(text, null); if (!b || typeof b !== 'object') return fail(400, 'Invalid JSON body');
+  if (p === 'ack') {
+    const d = String(b.d || ''); if (!/^[a-f0-9]{32}$/.test(d)) return allow(fail(400, 'Unknown receipt'));
+    await fdRun(env, 'UPDATE founder_dlv SET ack_at=? WHERE id=? AND ack_at=0', Date.now(), d);
+    return allow(json({ ok: true }));
+  }
+  const o = await fdInboxOrg(env, b.t);
+  if (p === 'data') {
+    background(ctx, fdPushTick(env));
+    const messages = await fdOrgMsgs(env, o, 60);
+    return json({ org: { name: o.name, project: o.pname || o.project }, key: (await fdVapid(env)).pub,
+      messages: messages.map((x) => { const k = fdKind(x.kind), v = FD_MSG_META[k]; return { id: x.id, kind: k, emoji: v.emoji, color: v.color, label: v.label, labelBn: v.bn, title: x.title, body: x.body, sender: x.sender || 'QVMPXT', at: x.at, read: !!x.read_at }; }) });
+  }
+  if (p === 'subscribe') {
+    const s = fdSubClean(b.subscription), saved = await fdSubSave(env, o, s, 'inbox');
+    let welcome = 0;
+    if (saved.fresh || b.test) {
+      const sender = o.pname || 'QVMPXT';
+      welcome = await fdPushOne(await fdVapid(env), await fdSubject(env), new Map(), s, fdPayload({ id: 'welcome', kind: 'greeting', sender, title: 'নোটিফিকেশন চালু হয়েছে', body: `${o.name}: এখন থেকে ${sender}-এর অফিসিয়াল বার্তা এই ডিভাইসে পৌঁছাবে।`, at: Date.now() }, { url: `/inbox#t=${b.t}` }), false);
+      if (!await fdKv(env, 'base')) await fdRun(env, 'INSERT OR IGNORE INTO founder_kv(k,v) VALUES(?,?)', 'base', baseOf(env, url));
+    }
+    if (saved.fresh) await fdAct(env, o, 'Push notifications turned on (Official Inbox)');
+    return json({ ok: true, welcome: welcome >= 200 && welcome < 300 });
+  }
+  if (p === 'unsubscribe') { await fdRun(env, 'DELETE FROM founder_push WHERE id=?', await sha(String(b.endpoint || '') + '|' + o.id)); return json({ ok: true }); }
+  if (p === 'read') {
+    const ids = (Array.isArray(b.ids) ? b.ids : []).map((x) => String(x)).slice(0, 60), mine = new Set((await fdOrgMsgs(env, o, 60)).filter((x) => !x.read_at).map((x) => x.id)), db = fdDb(env);
+    const w = ids.filter((x) => mine.has(x)).slice(0, 30).map((x) => db.prepare('INSERT OR IGNORE INTO founder_reads(msg,org,at) VALUES(?,?,?)').bind(x, o.id, Date.now()));
+    if (w.length) await db.batch(w);
+    return json({ ok: true });
+  }
+  return fail(404, 'Not found');
+}
+
+// ---------- the inbox page, its service worker and app manifest ----------
+const FD_INBOX_SW = `// QVMPXT Official Inbox service worker
+const C='qv-inbox-v1';
+self.addEventListener('install',e=>e.waitUntil(caches.open(C).then(c=>c.addAll(['/inbox','/icon-192.png','/push-badge.png'])).then(()=>self.skipWaiting())));
+self.addEventListener('activate',e=>e.waitUntil(self.clients.claim()));
+self.addEventListener('fetch',e=>{const r=e.request,u=new URL(r.url);if(r.method!=='GET'||u.origin!==location.origin)return;
+ if(r.mode==='navigate'&&u.pathname==='/inbox')e.respondWith(fetch(r).then(x=>{if(x.ok){const k=x.clone();caches.open(C).then(c=>c.put('/inbox',k))}return x}).catch(()=>caches.match('/inbox')));
+ else if(u.pathname==='/icon-192.png'||u.pathname==='/push-badge.png')e.respondWith(caches.match(u.pathname).then(h=>h||fetch(r)))});
+self.addEventListener('push',e=>{let d={};try{d=e.data.json()}catch{}
+ e.waitUntil((async()=>{
+  await self.registration.showNotification(d.title||'QVMPXT',{body:d.body||'নতুন অফিসিয়াল বার্তা',icon:'/icon-192.png',badge:'/push-badge.png',tag:'qv-'+(d.id||Date.now()),renotify:true,timestamp:d.at||Date.now(),requireInteraction:!!d.urgent,vibrate:d.urgent?[220,90,220,90,320]:[120,60,120],lang:'bn',data:{url:d.url||'/inbox',id:d.id},actions:[{action:'open',title:'বার্তা খুলুন'},{action:'later',title:'পরে'}]});
+  const all=await self.clients.matchAll({type:'window',includeUncontrolled:true});all.forEach(c=>c.postMessage({qv:'new',id:d.id}));
+  if(navigator.setAppBadge)navigator.setAppBadge().catch(()=>{});
+  if(d.receipt)await fetch('/api/inbox/ack',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({d:d.receipt})}).catch(()=>{});
+ })())});
+self.addEventListener('notificationclick',e=>{e.notification.close();if(e.action==='later')return;
+ const url=new URL((e.notification.data&&e.notification.data.url)||'/inbox',location.origin);
+ e.waitUntil((async()=>{const all=await self.clients.matchAll({type:'window',includeUncontrolled:true}),w=all.find(c=>new URL(c.url).pathname==='/inbox');
+  if(w){await w.focus();w.postMessage({qv:'open',url:url.href});return}await self.clients.openWindow(url.href)})())});`;
+const FD_INBOX_PAGE = "<!doctype html><html lang=\"bn\"><head><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1,viewport-fit=cover\"><meta name=\"theme-color\" content=\"#03050C\"><meta name=\"apple-mobile-web-app-capable\" content=\"yes\"><title>QVMPXT Official Inbox</title><link rel=\"icon\" href=\"/icon-192.png\"><link rel=\"apple-touch-icon\" href=\"/icon-192.png\">\n<style>\n:root{--bg:#03050C;--cd:#0D1324;--bd:rgba(148,163,184,.16);--tx:#F1F5F9;--mu:#94A3B8;--gd:#FBBF24}\n*{box-sizing:border-box;margin:0;padding:0}body{background:radial-gradient(900px 420px at 80% -10%,rgba(99,102,241,.22),transparent),radial-gradient(700px 400px at 0 0,rgba(245,158,11,.12),transparent),var(--bg);color:var(--tx);font:15px/1.6 system-ui,-apple-system,\"Noto Sans Bengali\",sans-serif;min-height:100vh;padding:16px 16px calc(40px + env(safe-area-inset-bottom))}\nmain{max-width:620px;margin:auto;display:grid;gap:12px}\nheader{display:flex;gap:12px;align-items:center;padding:6px 0}header img{width:46px;height:46px;border-radius:13px;border:1px solid var(--bd)}header div{min-width:0}h1{font-size:18px;line-height:1.35;overflow-wrap:anywhere}header small{color:var(--mu);font-size:12.5px}\n.seal{display:inline-block;padding:3px 11px;border-radius:99px;background:linear-gradient(135deg,#F59E0B,#FDE68A);color:#1a1205;font-weight:800;font-size:11px;letter-spacing:.02em}\n.box{background:linear-gradient(180deg,rgba(255,255,255,.04),transparent),var(--cd);border:1px solid var(--bd);border-radius:18px;padding:16px}\n.box p{color:var(--mu);font-size:13.5px;margin:4px 0 0}.box b{font-size:15px}\nbutton{font:inherit;cursor:pointer;border:0;border-radius:12px;padding:11px 18px;font-weight:700}\n.go{width:100%;margin-top:12px;background:linear-gradient(135deg,#F59E0B,#FBBF24);color:#1a1205}.gh{background:rgba(255,255,255,.07);color:var(--tx);border:1px solid var(--bd);font-size:13px;padding:7px 13px;margin-top:10px;margin-inline-end:6px}\nbutton:disabled{opacity:.6}button:focus-visible,.m:focus-visible{outline:2px solid var(--gd);outline-offset:2px}\n.m{display:grid;grid-template-columns:46px 1fr;gap:12px;text-align:start;width:100%;color:var(--tx);background:var(--cd);border:1px solid var(--bd);border-radius:18px;padding:14px;position:relative;overflow:hidden;font-weight:400}\n.m:before{content:\"\";position:absolute;inset:0 auto 0 0;width:3px;background:var(--c)}.m.un{border-color:color-mix(in srgb,var(--c) 55%,transparent);background:linear-gradient(120deg,color-mix(in srgb,var(--c) 16%,transparent),transparent 70%),var(--cd)}\n.ic{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;font-size:23px;background:color-mix(in srgb,var(--c) 20%,transparent)}\n.m small{display:block;color:var(--mu);font-size:11.5px}.m small i{font-style:normal;font-weight:800;color:var(--c)}.m strong{display:block;font-size:15px;line-height:1.45;overflow-wrap:anywhere}.m span.pv{display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden;color:var(--mu);font-size:13px;overflow-wrap:anywhere}\n.dot{position:absolute;top:14px;inset-inline-end:14px;width:9px;height:9px;border-radius:50%;background:var(--c);box-shadow:0 0 10px var(--c)}\ndialog{margin:auto;width:min(560px,calc(100vw - 24px));max-height:90vh;border:1px solid color-mix(in srgb,var(--c) 60%,transparent);border-radius:24px;background:linear-gradient(180deg,color-mix(in srgb,var(--c) 22%,var(--cd)),var(--cd) 55%);color:var(--tx);padding:26px 22px;text-align:center;overflow-y:auto}\ndialog::backdrop{background:rgba(2,4,10,.82);backdrop-filter:blur(6px)}dialog[open]{animation:up .35s ease}@keyframes up{from{transform:translateY(24px);opacity:0}}@media(prefers-reduced-motion:reduce){dialog[open]{animation:none}}\ndialog .big{font-size:58px;line-height:1.2}dialog h2{font-size:20px;line-height:1.5;margin:8px 0;overflow-wrap:anywhere}dialog .tx{white-space:pre-wrap;text-align:start;overflow-wrap:anywhere;margin:16px 0;padding-top:16px;border-top:1px solid var(--bd)}dialog small{color:var(--mu);display:block}\n.emp{text-align:center;color:var(--mu);padding:34px 10px}[hidden]{display:none!important}\n</style></head><body><main>\n<header><img src=\"/icon-192.png\" alt=\"QVMPXT\"><div><h1 id=\"nm\">অফিসিয়াল ইনবক্স</h1><small id=\"sb\">QVMPXT Official Inbox</small></div></header>\n<div id=\"off\" class=\"box\" hidden><b>📴 আপনি অফলাইনে আছেন</b><p>আগে লোড হওয়া বার্তা নিচে দেখা যাচ্ছে। নতুন পুশ ইন্টারনেট ফিরলে পৌঁছাবে।</p></div>\n<section id=\"pu\" class=\"box\" hidden></section>\n<div id=\"ls\"><div class=\"emp\">লোড হচ্ছে…</div></div>\n</main><dialog id=\"dg\" style=\"--c:#6366F1\"></dialog>\n<script>\n(()=>{\nconst $=s=>document.querySelector(s),E=s=>String(s==null?'':s).replace(/[&<>\"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','\"':'&quot;',\"'\":'&#39;'}[c]));\nconst get=k=>{try{return localStorage.getItem(k)||''}catch{return''}},set=(k,v)=>{try{localStorage.setItem(k,v)}catch{}};\nlet T=new URLSearchParams(location.hash.slice(1)).get('t')||'';if(T)set('qvin_t',T);else T=get('qvin_t');\nlet D=null,want=new URLSearchParams(location.search).get('m'),reg=null,subbed=false,msg='';\nconst when=t=>new Date(t).toLocaleString('bn-BD',{day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'});\nconst api=async(p,b)=>{const r=await fetch('/api/inbox/'+p,{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(Object.assign({t:T},b))}),j=await r.json().catch(()=>({}));if(!r.ok)throw Object.assign(Error(j.error||'অনুরোধ ব্যর্থ'),{status:r.status});return j};\nconst ios=/iphone|ipad|ipod/i.test(navigator.userAgent),alone=matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;\nconst can='serviceWorker'in navigator&&'PushManager'in window&&'Notification'in window;\nfunction pushBox(){const e=$('#pu');if(!D){e.hidden=true;return}e.hidden=false;let h;\n if(!can)h=ios&&!alone?'<b>📲 আইফোনে নোটিফিকেশন চালু করতে</b><p>Safari-র Share বোতাম চাপুন → \"Add to Home Screen\" → হোম স্ক্রিনের আইকন থেকে খুলে \"চালু করুন\" চাপুন (iOS 16.4 বা নতুন)।</p>':'<b>এই ব্রাউজারে পুশ নোটিফিকেশন নেই</b><p>লিংকটি Chrome, Edge, Firefox বা Safari-তে খুলুন (WhatsApp/Facebook-এর ভেতরের ব্রাউজারে নয়)।</p>';\n else if(Notification.permission==='denied')h='<b>🔕 নোটিফিকেশন ব্লক করা আছে</b><p>ব্রাউজারের ঠিকানার পাশের তালা আইকন → Permissions → Notifications → Allow করুন, তারপর পেজটি রিলোড করুন।</p>';\n else if(subbed)h='<b>✅ এই ডিভাইসে পুশ নোটিফিকেশন চালু</b><p>অ্যাপ বন্ধ থাকলেও বার্তা আসবে। ফোন অফলাইনে থাকলে ইন্টারনেট ফিরলেই পৌঁছাবে (২৮ দিন পর্যন্ত)।</p><button class=\"gh\" id=\"tst\">পরীক্ষামূলক পুশ</button><button class=\"gh\" id=\"un\">বন্ধ করুন</button>';\n else h='<b>🔔 অফিসিয়াল বার্তা সঙ্গে সঙ্গে পান</b><p>একবার চালু করলেই উপহার, শুভেচ্ছা, নোটিশ ও জরুরি সতর্কবার্তা সরাসরি আপনার ফোনে আসবে।</p><button class=\"go\" id=\"on\">নোটিফিকেশন চালু করুন</button>';\n e.innerHTML=h+(msg?'<p role=\"status\">'+E(msg)+'</p>':'');\n const on=$('#on');if(on)on.onclick=()=>enable(on);const un=$('#un');if(un)un.onclick=()=>disable(un);const ts=$('#tst');if(ts)ts.onclick=()=>send(ts,true)}\nconst key=s=>Uint8Array.from(atob(s.replace(/-/g,'+').replace(/_/g,'/')),c=>c.charCodeAt(0));\nasync function worker(){if(!reg){await navigator.serviceWorker.register('/inbox-sw.js',{scope:'/inbox'});reg=await navigator.serviceWorker.getRegistration('/inbox')}\n for(let i=0;i<50&&!reg.active;i++)await new Promise(r=>setTimeout(r,200));return reg}\nasync function subscription(){const r=await worker();let s=await r.pushManager.getSubscription();\n if(s&&s.options&&s.options.applicationServerKey&&btoa(String.fromCharCode(...new Uint8Array(s.options.applicationServerKey))).replace(/\\+/g,'-').replace(/\\//g,'_').replace(/=+$/,'')!==D.key){await s.unsubscribe();s=null}\n return s||r.pushManager.subscribe({userVisibleOnly:true,applicationServerKey:key(D.key)})}\nasync function send(b,test){b.disabled=true;msg='';try{const s=await subscription(),j=await api('subscribe',{subscription:s.toJSON(),test});subbed=true;set('qvin_on',T);if(test)msg=j.welcome?'পরীক্ষামূলক পুশ পাঠানো হয়েছে।':'পুশ সার্ভিস এই মুহূর্তে সাড়া দেয়নি। একটু পরে আবার চেষ্টা করুন।'}catch(e){msg='চালু করা যায়নি: '+e.message}pushBox()}\nasync function enable(b){b.disabled=true;if(await Notification.requestPermission()!=='granted'){msg='অনুমতি দেওয়া হয়নি।';return pushBox()}send(b)}\nasync function disable(b){b.disabled=true;try{const s=await(await worker()).pushManager.getSubscription();if(s){await api('unsubscribe',{endpoint:s.endpoint});await s.unsubscribe()}subbed=false;set('qvin_on','');msg=''}catch(e){msg=e.message}pushBox()}\nfunction list(){const L=D.messages;$('#nm').textContent=D.org.name;$('#sb').textContent=D.org.project+' · QVMPXT অফিসিয়াল ইনবক্স';\n const n=L.filter(m=>!m.read).length;document.title=(n?'('+n+') ':'')+'QVMPXT Official Inbox';if(!n&&navigator.clearAppBadge)navigator.clearAppBadge().catch(()=>{});\n $('#ls').style.cssText='display:grid;gap:12px';\n $('#ls').innerHTML=L.length?L.map(m=>'<button class=\"m'+(m.read?'':' un')+'\" style=\"--c:'+E(m.color)+'\" data-id=\"'+E(m.id)+'\"><span class=\"ic\" aria-hidden=\"true\">'+E(m.emoji)+'</span><span><small><i>'+E(m.labelBn)+'</i> · '+E(m.sender)+'</small><strong>'+E(m.title)+'</strong><span class=\"pv\">'+E(m.body)+'</span><small>'+E(when(m.at))+'</small></span>'+(m.read?'':'<span class=\"dot\" aria-label=\"না পড়া\"></span>')+'</button>').join(''):'<div class=\"emp\">📭<br>এখনো কোনো বার্তা আসেনি।</div>'}\nfunction show(id){const m=D&&D.messages.find(x=>x.id===id);if(!m)return;const d=$('#dg');d.style.setProperty('--c',m.color);\n d.innerHTML='<span class=\"seal\">♛ QVMPXT Core High-Command</span><div class=\"big\" aria-hidden=\"true\">'+E(m.emoji)+'</div><small>'+E(m.labelBn)+' · '+E(m.label)+'</small><h2>'+E(m.title)+'</h2><small>প্রেরক: '+E(m.sender)+' · প্রাপক: '+E(D.org.name)+'</small><div class=\"tx\">'+E(m.body)+'</div><small>'+E(when(m.at))+'</small><button class=\"go\" id=\"cl\">বন্ধ করুন</button>';\n if(!d.open)d.showModal();$('#cl').onclick=()=>d.close();if(!m.read){m.read=true;list();api('read',{ids:[m.id]}).catch(()=>{m.read=false})}}\n$('#ls').addEventListener('click',e=>{const b=e.target.closest('[data-id]');if(b)show(b.dataset.id)});\nasync function load(){if(!T){$('#ls').innerHTML='<div class=\"emp\">🔒<br>আপনার প্রতিষ্ঠানের ব্যক্তিগত ইনবক্স লিংকটি দিয়ে খুলুন।</div>';return}\n try{D=await api('data');set('qvin_d',JSON.stringify({T,D}));$('#off').hidden=true}\n catch(e){if(e.status===404||e.status===410){D=null;set('qvin_d','');pushBox();$('#ls').innerHTML='<div class=\"emp\">🔒<br>'+E(e.message)+'</div>';return}\n  try{const c=JSON.parse(get('qvin_d'));if(c.T===T)D=c.D}catch{}\n  if(!D){$('#ls').innerHTML='<div class=\"emp\">সংযোগ পাওয়া যাচ্ছে না।<br><button class=\"gh\" onclick=\"location.reload()\">আবার চেষ্টা</button></div>';return}$('#off').hidden=false}\n list();pushBox();if(want){show(want);want=null}}\nasync function boot(){const l=document.createElement('link');l.rel='manifest';l.href='/inbox.webmanifest?t='+encodeURIComponent(T);document.head.appendChild(l);\n await load();\n if(can&&T){try{const r=await worker(),s=await r.pushManager.getSubscription();subbed=!!s&&get('qvin_on')===T&&Notification.permission==='granted';if(subbed&&D&&navigator.onLine)await send(document.createElement('button'));pushBox()}catch{}}}\nif(can){navigator.serviceWorker.addEventListener('message',async e=>{const d=e.data||{};if(d.qv==='new')load();if(d.qv==='open'){const u=new URL(d.url),t=new URLSearchParams(u.hash.slice(1)).get('t');if(t&&t!==T){T=t;set('qvin_t',t)}want=u.searchParams.get('m');load()}})}\naddEventListener('online',load);addEventListener('offline',()=>{$('#off').hidden=false});addEventListener('hashchange',()=>location.reload());\ndocument.addEventListener('visibilitychange',()=>{if(!document.hidden&&T)load()});setInterval(()=>{if(!document.hidden&&T&&navigator.onLine&&!$('#dg').open)load()},60000);\nboot();\n})();\n</script></body></html>\n";
+const fdFile = (body, type, extra) => new Response(body, { headers: { 'content-type': type, 'x-content-type-options': 'nosniff', ...extra } });
+function fdInboxRoute(url) {
+  const p = url.pathname;
+  if (p === '/inbox' || p === '/inbox/') return new Response(FD_INBOX_PAGE, { headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-cache', 'x-content-type-options': 'nosniff', 'referrer-policy': 'no-referrer', 'x-frame-options': 'DENY', 'x-robots-tag': 'noindex, nofollow' } });
+  if (p === '/inbox-sw.js') return fdFile(FD_INBOX_SW, 'text/javascript; charset=utf-8', { 'cache-control': 'no-cache', 'service-worker-allowed': '/inbox' });
+  if (p === '/push-badge.png') return fdFile(iconBytes(FD_BADGE), 'image/png', { 'cache-control': 'public, max-age=86400' });
+  if (p === '/inbox.webmanifest') {
+    const t = String(url.searchParams.get('t') || ''), ok = /^[\w-]{1,60}\.[\w-]{32}$/.test(t);
+    return fdFile(JSON.stringify({ id: '/inbox', name: 'QVMPXT Official Inbox', short_name: 'QVMPXT Inbox', start_url: ok ? '/inbox#t=' + t : '/inbox', scope: '/inbox', display: 'standalone', background_color: '#03050C', theme_color: '#03050C', icons: [{ src: '/icon-192.png', sizes: '192x192', type: 'image/png' }, { src: '/icon-512.png', sizes: '512x512', type: 'image/png' }] }), 'application/manifest+json; charset=utf-8', { 'cache-control': 'no-store' });
+  }
+  return null;
+}
+
 // ================================================= end of FOUNDER MODE =================================================
 
 export default {
   // optional cron trigger (Workers): sends overdue reminders even when nobody visits. Pages ignores this; traffic triggers the same job hourly.
   async scheduled(event, env, ctx) {
-    ctx.waitUntil((async () => { await ensureSchema(env); await ensureTail(env); await sweepOverdue(env, baseOf(env, { origin: '' }), brandOf(env)); })().catch(() => {}));
+    ctx.waitUntil((async () => { await ensureSchema(env); await ensureTail(env); await sweepOverdue(env, baseOf(env, { origin: '' }), brandOf(env)); await fdPushTick(env, true); })().catch(() => {}));
   },
   async fetch(req, env, ctx) {
     const url = new URL(req.url), p = url.pathname;
@@ -2693,8 +3096,10 @@ export default {
       if (req.method === 'OPTIONS' && p.startsWith('/api/')) return cors(env, req, new Response(null, { status: 204 }));
       // Founder Mode has its own routes and tables (the existing POST /api/founder message route is unchanged)
       if (p.startsWith('/api/founder/') || p.startsWith('/api/projects/')) return await founderApi(req, env, ctx, url);
+      if (p.startsWith('/api/inbox/')) return await fdInboxApi(req, env, ctx, url);
+      const ib = fdInboxRoute(url); if (ib) return ib;
       const isApi = p.startsWith('/api/');
-      if (isApi || p.startsWith('/s/')) { await ensureSchema(env); await ensureTail(env); background(ctx, maybeSweep(env, baseOf(env, url), brandOf(env))); }
+      if (isApi || p.startsWith('/s/')) { await ensureSchema(env); await ensureTail(env); background(ctx, maybeSweep(env, baseOf(env, url), brandOf(env))); background(ctx, fdPushTick(env)); }
       if (isApi) return cors(env, req, await api(req, env, ctx, url));
       const sr = seoRoute(req, env, url); if (sr) return sr;
       const pg = await pages(req, env, ctx, url); if (pg) return pg;
