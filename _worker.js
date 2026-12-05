@@ -2394,6 +2394,7 @@ const FD_SCHEMA2 = [
   `CREATE TABLE IF NOT EXISTS founder_blocks(ip TEXT,project TEXT,reason TEXT DEFAULT '',at INTEGER,PRIMARY KEY(ip,project))`,
   `CREATE TABLE IF NOT EXISTS founder_msgs(id TEXT PRIMARY KEY,project TEXT,target TEXT,kind TEXT,title TEXT,body TEXT,at INTEGER,emailed INTEGER DEFAULT 0)`,
   `CREATE INDEX IF NOT EXISTS ix_fd_msg ON founder_msgs(project,at)`,
+  `CREATE TABLE IF NOT EXISTS founder_msg_gone(id TEXT PRIMARY KEY,project TEXT,at INTEGER)`,
   `CREATE TABLE IF NOT EXISTS founder_activity(id TEXT PRIMARY KEY,org TEXT,project TEXT,src TEXT,text TEXT,at INTEGER)`,
   `CREATE INDEX IF NOT EXISTS ix_fd_act ON founder_activity(org,at)`,
 ];
@@ -2500,6 +2501,7 @@ async function fdBridge(req, env, ctx, url, pr, p) {
       removed: [...orgs.filter((o) => o.status === 'kicked').map((o) => o.external_id), ...gone.map((g) => g.external_id)],
       institutions: orgs.map((o) => ({ externalId: o.external_id, name: o.name, status: o.status, kickedAt: o.kicked_at || 0, plan: o.plan, vip: fdVip(o), vipUntil: o.vip_until, lockedFeatures: parse(o.locked, []), lockReason: o.lock_reason, studentLimit: o.student_limit, aiLimit: o.ai_limit, features: parse(o.features, {}), planByFounder: !!o.ctl, reserved: o.status === 'kicked', afterVip: o.vip_prev != null ? { plan: o.vip_prev, planByFounder: !!o.vip_prev_ctl } : null })).concat(gone.map((g) => ({ externalId: g.external_id, name: g.name, status: 'kicked', kickedAt: g.at, plan: '', vip: false, vipUntil: '', lockedFeatures: [], lockReason: '', studentLimit: 0, aiLimit: 0, features: {}, deleted: true }))),
       erase: (await fdAll(env, 'SELECT external_id,at FROM founder_org_erase WHERE project=?', pr.id)).map((g) => ({ externalId: String(g.external_id).split('#')[0], at: g.at })),
+      deleted: (await fdAll(env, 'SELECT id FROM founder_msg_gone WHERE project=? AND at>? ORDER BY at DESC LIMIT 200', pr.id, now - 180 * 86400000)).map((x) => x.id),
       messages: msgs.map((x) => ({ id: x.id, target: x.target, type: x.kind, label: FD_MSG_KINDS[x.kind] || 'Official Notice', labelBn: FD_MSG_META[fdKind(x.kind)].bn, emoji: FD_MSG_META[fdKind(x.kind)].emoji, color: FD_MSG_META[fdKind(x.kind)].color, urgent: !!FD_MSG_META[fdKind(x.kind)].urgent, sender: x.sender || 'QVMPXT', title: x.title, body: x.body, at: x.at, seal: 'QVMPXT Core High-Command' })), push: { publicKey: (await fdVapid(env)).pub }, at: now });
   }
   return null;
@@ -2622,6 +2624,19 @@ async function fdCommand(env, req, ctx, url, key, m, path, b) {
     await fdRun(env, "DELETE FROM founder_push WHERE org=? AND source='inbox'", o.id);
     await fdAudit(env, req, 'inbox.relink', o.name, 'old inbox link and its devices removed', o.project);
     return json({ ok: true, link: `${baseOf(env, url)}/inbox#t=${await fdInboxToken(env, o.id)}` });
+  }
+  if (key === 'POST /messages/delete') {
+    const id = fdStr(b.id, 40), msg = await fdOne(env, 'SELECT id,project,target,kind,title FROM founder_msgs WHERE id=?', id) || await fdOne(env, "SELECT id,project,'' target,'' kind,'' title FROM founder_msg_gone WHERE id=?", id);
+    if (!msg) return fail(404, 'Message not found');
+    const db = fdDb(env);
+    // the id is remembered so that the project app also removes its copy at the next sync if it cannot be reached right now
+    await db.batch([db.prepare('INSERT OR REPLACE INTO founder_msg_gone(id,project,at) VALUES(?,?,?)').bind(id, msg.project, now),
+      db.prepare('DELETE FROM founder_msgs WHERE id=?').bind(id), db.prepare('DELETE FROM founder_dlv WHERE msg=?').bind(id), db.prepare('DELETE FROM founder_reads WHERE msg=?').bind(id)]);
+    const pr = await fdOne(env, 'SELECT id,name,url FROM founder_projects WHERE id=?', msg.project), link = pr && fdApp(env, pr);
+    let app = null;
+    if (link) { const j = await fdAppCall(link, { delete: id }); app = { name: pr.name, ok: !!(j.ok && j.removed), why: j.ok ? (j.removed ? '' : 'old') : j.why || 'error' }; }
+    await fdAudit(env, req, 'message.delete', id + ' → ' + (msg.target || '-'), msg.title || '', msg.project);
+    return json({ ok: true, deleted: id, app });
   }
   if (key === 'POST /messages') {
     const kind = fdKind(b.kind), title = fdStr(b.title, 120), body = fdStr(b.body, 2000), project = fdStr(b.project, 60); let target = fdStr(b.target, 80) || '*';
