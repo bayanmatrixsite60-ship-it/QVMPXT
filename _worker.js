@@ -423,7 +423,17 @@ const mailHtml = (brand, heading, text, btnUrl, btnText) => `<div style="font-fa
    ═══════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
 const QVX_FONT = "'Segoe UI','Helvetica Neue',Helvetica,Arial,'Noto Sans Bengali','Kohinoor Bangla','Nirmala UI',Vrinda,sans-serif";
 const QVX_TAG = 'One platform. Complete control. Zero compromise.';
-const QVX_C = { night: '#050716', canvas: '#03040C', card: '#0B1130', surface: '#111A40', line: '#222C5C', text: '#F2F5FF', muted: '#BAC4EC', faint: '#97A3D6', soft: '#C9D2F7', dim: '#8793C7', cyan: '#27E1FF', indigo: '#7C7FFF' };
+/* Three looks for the same mail. mixed (default) = deep colourful hero + bright white body + tinted highlight panels, light = everything bright,
+   dark = night mode. The sender picks one per send; every colour a template uses comes from here, so a new look is one more entry. */
+const QVX_THEMES = {
+  mixed: { dark: false, canvas: '#E4EAFB', canvasImg: 'linear-gradient(160deg,#DCE6FF 0%,#EDE5FF 55%,#FFE8F0 100%)', shadow: '0 18px 50px rgba(30,40,120,.22)', card: '#FFFFFF', surface: '#F2F5FF', line: '#D9E1F4', text: '#18204A', strong: '#0B1033', muted: '#414C78', faint: '#55608E', soft: '#D3DAFA', dim: '#9CA8D6', cyan: '#27E1FF', indigo: '#7C7FFF', night: '#0A1030',
+    barBg: '#0A1030', barText: '#FFFFFF', barLine: '#1E2755', heroDark: true, heroTitle: '#FFFFFF', heroSub: '#DCE2FB', footBg: '#0A1030', footText: '#D3DAFA', footDim: '#9CA8D6', footLink: '#27E1FF', footLine: '#1E2755', footBrand: '#FFFFFF' },
+  light: { dark: false, canvas: '#EEF2FB', canvasImg: 'linear-gradient(160deg,#F3F6FF 0%,#EEF2FB 100%)', shadow: '0 14px 40px rgba(30,40,120,.14)', card: '#FFFFFF', surface: '#F2F5FF', line: '#D9E1F4', text: '#18204A', strong: '#0B1033', muted: '#414C78', faint: '#55608E', soft: '#D3DAFA', dim: '#9CA8D6', cyan: '#0E7490', indigo: '#6366F1', night: '#0A1030',
+    barBg: '#FFFFFF', barText: '#0B1033', barLine: '#DDE4F5', heroDark: false, heroTitle: '#0B1033', heroSub: '#414C78', footBg: '#F2F5FF', footText: '#414C78', footDim: '#6A74A0', footLink: '#1D4ED8', footLine: '#D9E1F4', footBrand: '#0B1033' },
+  dark: { dark: true, canvas: '#03040C', canvasImg: 'none', shadow: '0 18px 60px rgba(0,0,0,.55)', card: '#0B1130', surface: '#111A40', line: '#222C5C', text: '#F2F5FF', strong: '#FFFFFF', muted: '#BAC4EC', faint: '#97A3D6', soft: '#C9D2F7', dim: '#8793C7', cyan: '#27E1FF', indigo: '#7C7FFF', night: '#050716',
+    barBg: '#050716', barText: '#FFFFFF', barLine: '#222C5C', heroDark: true, heroTitle: '#FFFFFF', heroSub: '#C9D2F7', footBg: '#050716', footText: '#C9D2F7', footDim: '#8793C7', footLink: '#27E1FF', footLine: '#1E2755', footBrand: '#FFFFFF' },
+};
+const QVX_C = QVX_THEMES.mixed;
 const QVX_PRIORITY = {
   standard: { en: 'Standard', bn: 'সাধারণ', color: '#3B82F6' },
   high: { en: 'High', bn: 'গুরুত্বপূর্ণ', color: '#F59E0B' },
@@ -486,10 +496,11 @@ const qvxCr = (a, b) => { const p = qvxLum(a), q = qvxLum(b); return (Math.max(p
 const qvxReadable = (c, bg, min) => { let o = c; for (let t = 0.05; t <= 0.85 && qvxCr(o, bg) < min; t += 0.05) o = qvxMix(c, '#000000', t); return o; };
 /* one accent colour becomes a full, contrast-checked tone: text-safe link and ink colours, soft tint, border, and the best text colour for a button */
 const qvxLighten = (c, bg, min) => { let o = c; for (let t = 0.05; t <= 0.9 && qvxCr(o, bg) < min; t += 0.05) o = qvxMix(c, '#FFFFFF', t); return o; };
-const qvxTone = (hex) => {
-  const a = qvxHex(hex), tint = qvxMix(a, QVX_C.card, 0.84), bright = qvxLum(a) > 0.34;   // bright accents get dark button text, deep ones get white
-  const bg = bright ? a : qvxReadable(a, '#FFFFFF', 4.6);
-  return { a, tint, line: qvxMix(a, QVX_C.card, 0.5), link: qvxLighten(a, QVX_C.card, 7.5), ink: '#F4F6FF', on: bright ? QVX_C.night : '#FFFFFF', bg, bg2: qvxMix(bg, bright ? '#FFFFFF' : '#7C5CFF', bright ? 0.28 : 0.38), deep: qvxMix(a, QVX_C.night, 0.62) };
+const qvxTone = (hex, P = QVX_C) => {
+  const a = qvxHex(hex), bright = qvxLum(a) > 0.34, tint = P.dark ? qvxMix(a, P.card, 0.84) : qvxMix(a, '#FFFFFF', 0.9);   // bright accents get dark button text, deep ones white
+  const bg = bright ? a : qvxReadable(a, '#FFFFFF', 4.6), N = '#0A1030';
+  return { P, a, tint, line: P.dark ? qvxMix(a, P.card, 0.5) : qvxMix(a, '#FFFFFF', 0.68), link: P.dark ? qvxLighten(a, P.card, 7.5) : qvxReadable(a, tint, 5.4),
+    ink: P.dark ? '#F4F6FF' : qvxReadable(qvxMix(a, '#0B1033', 0.72), tint, 9), on: bright ? N : '#FFFFFF', bg, bg2: qvxMix(bg, bright ? '#FFFFFF' : '#7C5CFF', bright ? 0.28 : 0.38), deep: qvxMix(a, N, 0.62) };
 };
 function qvxWhen(at, tz) {
   const d = new Date(+at || Date.now()), zone = tz || 'Asia/Dhaka';
@@ -510,8 +521,8 @@ function qvxInline(raw, tn) {
       const tail = (m.match(/[.,:!?)\]।…]+$/) || [''])[0], url = tail ? m.slice(0, -tail.length) : m;
       return a(url, url) + tail;
     })
-    .replace(/\*\*([^*\n]+?)\*\*/g, '<strong style="font-weight:700;color:#FFFFFF">$1</strong>')
-    .replace(/`([^`\n]+)`/g, `<code style="font-family:Consolas,Menlo,monospace;font-size:14px;background:${QVX_C.surface};border:1px solid ${QVX_C.line};border-radius:5px;padding:1px 5px">$1</code>`)
+    .replace(/\*\*([^*\n]+?)\*\*/g, `<strong style="font-weight:700;color:${(tn.P || QVX_C).strong}">$1</strong>`)
+    .replace(/`([^`\n]+)`/g, `<code style="font-family:Consolas,Menlo,monospace;font-size:14px;background:${(tn.P || QVX_C).surface};border:1px solid ${(tn.P || QVX_C).line};border-radius:5px;padding:1px 5px">$1</code>`)
     .replace(/\n/g, '<br>');
 }
 const qvxPlainInline = (s) => String(s ?? '').replace(/\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)/g, '$1 ($2)').replace(/\*\*([^*\n]+?)\*\*/g, '$1').replace(/`([^`\n]+)`/g, '$1');
@@ -520,7 +531,7 @@ const qvxFixBn = (v) => (typeof v === 'string' ? QVX_BN_FIX.reduce((t, [a, b]) =
 const qvxGap = (n) => `<div style="height:${n}px;line-height:${n}px;font-size:0">&nbsp;</div>`;
 
 function qvxBlocks(src, tn) {
-  const C = QVX_C, out = [], txt = [], P = `margin:0 0 18px;font-size:17px;line-height:1.8;color:${C.text};`;
+  const C = tn.P || QVX_C, out = [], txt = [], P = `margin:0 0 18px;font-size:17px;line-height:1.8;color:${C.text};`;
   const lines = String(src ?? '').replace(/\r\n?/g, '\n').replace(/\u00a0/g, ' ').trim().split('\n').map((l) => l.replace(/\s+$/, ''));
   let para = [], list = null, quote = [];
   const flush = () => {
@@ -557,14 +568,14 @@ function qvxBlocks(src, tn) {
 
 /* ── rich HTML body: a small allow-list is kept and restyled, everything else is dropped ── */
 function qvxSanitize(src, tn) {
-  const C = QVX_C, P = `margin:0 0 18px;font-size:17px;line-height:1.8;color:${C.text};`, H = (px, mt) => `<p class="qv-t" style="margin:${mt}px 0 12px;font-size:${px}px;line-height:1.45;font-weight:800;color:${C.text}">`;
+  const C = tn.P || QVX_C, P = `margin:0 0 18px;font-size:17px;line-height:1.8;color:${C.text};`, H = (px, mt) => `<p class="qv-t" style="margin:${mt}px 0 12px;font-size:${px}px;line-height:1.45;font-weight:800;color:${C.text}">`;
   const L = `margin:0 0 18px;padding:0 0 0 24px;font-size:17px;line-height:1.8;color:${C.text}`;
   const T = {
     p: [`<p class="qv-t" style="${P}">`, '</p>'], div: [`<div class="qv-t" style="${P}">`, '</div>'],
     h1: [H(22, 4), '</p>'], h2: [H(20, 4), '</p>'], h3: [H(18, 4), '</p>'], h4: [H(17, 4), '</p>'],
     ul: [`<ul class="qv-t" style="${L}">`, '</ul>'], ol: [`<ol class="qv-t" style="${L}">`, '</ol>'], li: ['<li style="margin:0 0 8px;padding-left:4px">', '</li>'],
     blockquote: [`<blockquote class="qv-surface qv-m" style="margin:0 0 18px;padding:12px 16px;border-left:4px solid ${tn.a};background:${C.surface};color:${C.muted};font-size:15px;line-height:1.7">`, '</blockquote>'],
-    strong: ['<strong style="font-weight:700;color:#FFFFFF">', '</strong>'], b: ['<strong style="font-weight:700;color:#FFFFFF">', '</strong>'], em: ['<em>', '</em>'], i: ['<em>', '</em>'], u: ['<u>', '</u>'], s: ['<s>', '</s>'],
+    strong: [`<strong style="font-weight:700;color:${C.strong}">`, '</strong>'], b: [`<strong style="font-weight:700;color:${C.strong}">`, '</strong>'], em: ['<em>', '</em>'], i: ['<em>', '</em>'], u: ['<u>', '</u>'], s: ['<s>', '</s>'],
     small: ['<small style="font-size:13.5px">', '</small>'], sub: ['<sub>', '</sub>'], sup: ['<sup>', '</sup>'], span: ['<span>', '</span>'],
     code: [`<code style="font-family:Consolas,Menlo,monospace;font-size:14px;background:${C.surface};border:1px solid ${C.line};border-radius:5px;padding:1px 5px">`, '</code>'], a: ['', '</a>'],
   };
@@ -621,19 +632,22 @@ function qvxExtras(x, html) {
   o.buttons = arr(x.buttons, 4).map((b) => ({ label: s(b && b.label, 40), labelBn: s(b && b.labelBn, 40), url: qvxUrl(b && b.url), style: ['primary', 'secondary', 'link'].includes(b && b.style) ? b.style : 'secondary' })).filter((b) => b.label && b.url);
   o.footerLinks = arr(x.footerLinks, 4).map((b) => ({ label: s(b && b.label, 40), url: qvxUrl(b && b.url) })).filter((b) => b.label && /^https?:/i.test(b.url));
   if (x.actions === false) o.actions = false;
+  if (QVX_THEMES[x.theme]) o.theme = x.theme;
+  if (qvxHex(x.accent, '')) o.accent = qvxHex(x.accent, '');
   if (x.calendar && typeof x.calendar === 'object' && !isNaN(Date.parse(x.calendar.start))) o.calendar = { title: s(x.calendar.title, 100), start: String(x.calendar.start).slice(0, 40), end: String(x.calendar.end || '').slice(0, 40), location: s(x.calendar.location, 160) };
   const h = String(x.html ?? html ?? '').slice(0, 20000); if (h.trim()) o.html = h;
   return o;
 }
 
 /* ── the renderer ── */
+const S_theme = (sp) => (sp && QVX_THEMES[sp.theme] ? sp.theme : 'mixed');
 function qvxDispatch(spec) {
-  const S = spec && typeof spec === 'object' ? { ...spec } : {}, C = QVX_C, F = QVX_FONT, E = qvxE;
+  const S = spec && typeof spec === 'object' ? { ...spec } : {}, C = QVX_THEMES[S_theme(spec)], F = QVX_FONT, E = qvxE;
   for (const k of ['title', 'summary', 'greeting', 'body', 'html', 'footerNote']) S[k] = qvxFixBn(S[k]);
   const lang = S.lang === 'en' || S.lang === 'bn' ? S.lang : 'both';
   const vk = QVX_VARIANTS[S.variant] ? S.variant : QVX_KIND_VARIANT[S.kind] || 'notice', V = QVX_VARIANTS[vk];
   const pk = QVX_PRIORITY[S.priority] ? S.priority : S.urgent && V.priority === 'standard' ? 'high' : V.priority, PR = QVX_PRIORITY[pk];
-  const tn = qvxTone(S.color || V.color), pt = qvxTone(PR.color);
+  const tone = (h) => qvxTone(h, C), tn = tone(S.accent || S.color || V.color), pt = tone(PR.color);
   const one = (v, n) => qvxClip(String(v ?? '').replace(/\s+/g, ' ').trim(), n);
   const dual = (en, bn) => (lang === 'en' ? E(en) : lang === 'bn' ? E(bn) : E(en) + '<br>' + E(bn)), dualTxt = (en, bn) => (lang === 'en' ? en : lang === 'bn' ? bn : en + '\n' + bn);
   const lab = (en, bn) => `<span style="display:block;font-size:11px;line-height:1.5;letter-spacing:.09em;text-transform:uppercase;font-weight:700">${lang === 'bn' ? E(bn) : E(en)}</span>${lang === 'both' ? `<span style="display:block;font-size:12px;line-height:1.5">${E(bn)}</span>` : ''}`;
@@ -657,10 +671,10 @@ function qvxDispatch(spec) {
   const btns = (Array.isArray(S.buttons) ? S.buttons : []).map((b) => ({ label: one(b && b.label, 40), labelBn: one(b && b.labelBn, 40), url: qvxUrl(b && b.url), style: ['primary', 'secondary', 'link'].includes(b && b.style) ? b.style : 'secondary' })).filter((b) => b.label && b.url).slice(0, 4);
   if (btns.length && !btns.some((b) => b.style === 'primary')) btns[0].style = 'primary';
   const button = (b) => {
-    const pri = b.style === 'primary', bg = pri ? tn.bg : C.surface, fg = pri ? tn.on : '#FFFFFF', bd = pri ? tn.bg2 : tn.link, grad = pri ? `background-image:linear-gradient(135deg,${tn.bg} 0%,${tn.bg2} 100%);` : '';
-    const main = lang === 'bn' && b.labelBn ? b.labelBn : b.label, sub = lang === 'both' && b.labelBn ? `<br><span style="font-size:13px;font-weight:600;color:${pri ? qvxMix(tn.on, tn.bg, 0.28) : C.soft}">${E(b.labelBn)}</span>` : '';
+    const pri = b.style === 'primary', bg = pri ? tn.bg : C.dark ? C.surface : '#FFFFFF', fg = pri ? tn.on : C.dark ? '#FFFFFF' : tn.link, bd = pri ? tn.bg2 : tn.link, grad = pri ? `background-image:linear-gradient(135deg,${tn.bg} 0%,${tn.bg2} 100%);` : '';
+    const main = lang === 'bn' && b.labelBn ? b.labelBn : b.label, sub = lang === 'both' && b.labelBn ? `<br><span style="font-size:13px;font-weight:600;color:${pri ? qvxMix(tn.on, tn.bg, 0.28) : C.dark ? C.soft : C.muted}">${E(b.labelBn)}</span>` : '';
     const txt = (b.icon ? E(b.icon) + '&nbsp; ' : '') + E(main) + sub;
-    return `<table role="presentation" class="qv-btnwrap" align="left" cellpadding="0" cellspacing="0" border="0" style="margin:0 12px 12px 0"><tr><td class="${pri ? 'qv-btn1' : 'qv-btn2'}" align="center" bgcolor="${bg}" style="background:${bg};${grad}border:1px solid ${bd};border-radius:14px;mso-padding-alt:15px 30px;box-shadow:${pri ? '0 8px 22px rgba(0,0,0,.35)' : 'none'}"><a class="qv-btn" href="${E(b.url)}" target="_blank" style="display:inline-block;padding:15px 30px;font-family:${F};font-size:16.5px;font-weight:800;line-height:1.35;color:${fg};text-decoration:none;border-radius:14px">${txt}</a></td></tr></table>`;
+    return `<table role="presentation" class="qv-btnwrap" align="left" cellpadding="0" cellspacing="0" border="0" style="margin:0 12px 12px 0"><tr><td class="${pri ? 'qv-btn1' : 'qv-btn2'}" align="center" bgcolor="${bg}" style="background:${bg};${grad}border:1px solid ${bd};border-radius:14px;mso-padding-alt:15px 30px;box-shadow:${pri ? '0 8px 22px rgba(20,30,90,.28)' : 'none'}"><a class="qv-btn" href="${E(b.url)}" target="_blank" style="display:inline-block;padding:15px 30px;font-family:${F};font-size:16.5px;font-weight:800;line-height:1.35;color:${fg};text-decoration:none;border-radius:14px">${txt}</a></td></tr></table>`;
   };
   const clear = '<div style="clear:both;font-size:0;line-height:0;height:0">&nbsp;</div>';
   const bl = (b) => (lang === 'bn' && b.labelBn ? b.labelBn : b.label + (lang === 'both' && b.labelBn ? ' · ' + b.labelBn : ''));
@@ -695,7 +709,7 @@ function qvxDispatch(spec) {
   /* highlight / callout */
   let co = null;
   if (S.highlight && typeof S.highlight === 'object' && (S.highlight.title || S.highlight.text)) {
-    const h = S.highlight; co = { emoji: one(h.emoji, 8) || '💡', title: one(h.title, 80), html: qvxInline(String(h.text ?? '').slice(0, 600), qvxTone(qvxHex(h.color, '') || S.color || V.color)), text: qvxPlainInline(String(h.text ?? '').slice(0, 600)), tone: qvxTone(qvxHex(h.color, '') || S.color || V.color) };
+    const h = S.highlight; co = { emoji: one(h.emoji, 8) || '💡', title: one(h.title, 80), html: qvxInline(String(h.text ?? '').slice(0, 600), tone(qvxHex(h.color, '') || S.accent || S.color || V.color)), text: qvxPlainInline(String(h.text ?? '').slice(0, 600)), tone: tone(qvxHex(h.color, '') || S.accent || S.color || V.color) };
   } else if (S.highlight !== false && V.callout) {
     co = { emoji: V.callout.emoji, title: qvxT(lang, V.callout.title[0], V.callout.title[1]), html: dual(V.callout.text[0], V.callout.text[1]), text: dualTxt(V.callout.text[0], V.callout.text[1]), tone: tn };
   }
@@ -714,11 +728,12 @@ function qvxDispatch(spec) {
 
   /* rows of the details block */
   const metaRows = [];
-  if (inst) metaRows.push([lab('Recipient', 'প্রাপক'), `<span style="font-weight:800;font-size:17px;color:#FFFFFF">${E(inst)}</span>`]);
+  if (inst) metaRows.push([lab('Recipient', 'প্রাপক'), `<span style="font-weight:800;font-size:17px;color:${C.strong}">${E(inst)}</span>`]);
   metaRows.push([lab('Type', 'ধরন'), `${E(emoji)} <span style="font-weight:700">${E(typeLabel)}</span> &nbsp;<span class="qv-tint qv-ink" style="display:inline-block;padding:2px 10px;border-radius:999px;background:${pt.tint};border:1px solid ${pt.line};color:${pt.ink};font-size:12px;line-height:1.6;font-weight:700;white-space:nowrap"><span style="color:${pt.a}">●</span> ${E(prLabel)}</span>`]);
   metaRows.push([lab('Sent', 'প্রেরণের সময়'), `<span style="font-weight:700">${E(when)}</span>${ref ? `<br><span class="qv-m" style="font-family:Consolas,Menlo,monospace;font-size:13px;font-weight:600;color:${C.muted}">Ref. ${E(ref)}</span>` : ''}`]);
   for (const f of facts) metaRows.push([lab(one(f.label, 30), one(f.labelBn || f.label, 30)), `<span style="font-weight:700">${E(one(f.value, 160))}</span>`]);
-  const metaHtml = metaRows.map((r, i) => `<tr><td class="qv-k qv-m qv-line" width="132" valign="top" style="padding:14px 12px 14px 0;${i < metaRows.length - 1 ? `border-bottom:1px solid ${C.line};` : ''}color:${C.faint}">${r[0]}</td><td class="qv-v qv-t qv-line" valign="top" style="padding:14px 0;${i < metaRows.length - 1 ? `border-bottom:1px solid ${C.line};` : ''}font-size:15px;line-height:1.65;color:${C.text}">${r[1]}</td></tr>`).join('');
+  const ml = C.dark ? C.line : tn.line;
+  const metaHtml = metaRows.map((r, i) => `<tr><td class="qv-k qv-m qv-line" width="132" valign="top" style="padding:14px 12px 14px 0;${i < metaRows.length - 1 ? `border-bottom:1px solid ${ml};` : ''}color:${C.faint}">${r[0]}</td><td class="qv-v qv-t qv-line" valign="top" style="padding:14px 0;${i < metaRows.length - 1 ? `border-bottom:1px solid ${ml};` : ''}font-size:15px;line-height:1.65;color:${C.text}">${r[1]}</td></tr>`).join('');
 
   /* ───── assemble the HTML ───── */
   const css = `body,table,td,a{-webkit-text-size-adjust:100%;-ms-text-size-adjust:100%}table,td{mso-table-lspace:0;mso-table-rspace:0}a{text-decoration:none}.qv-link{word-break:break-word}
@@ -726,14 +741,18 @@ function qvxDispatch(spec) {
   const blocks = [];
 
   blocks.push(`<tr><td style="font-size:0;line-height:0"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td width="50%" height="6" bgcolor="${tn.a}" style="background:${tn.a};height:6px;font-size:0;line-height:0">&nbsp;</td><td width="28%" height="6" bgcolor="${C.indigo}" style="background:${C.indigo};height:6px;font-size:0;line-height:0">&nbsp;</td><td width="22%" height="6" bgcolor="${C.cyan}" style="background:${C.cyan};height:6px;font-size:0;line-height:0">&nbsp;</td></tr></table></td></tr>`);
-  blocks.push(`<tr><td class="qv-px" bgcolor="${C.night}" style="background:${C.night};padding:18px 40px;border-bottom:1px solid ${C.line}"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-stack" align="left" style="font-family:${F};font-size:20px;line-height:1.4;font-weight:800;color:#FFFFFF"><span style="color:${C.cyan}">◆</span>&nbsp;${E(brand)}</td><td class="qv-stack qv-stack2" align="right" style="font-family:${F};font-size:10.5px;line-height:1.5;letter-spacing:.16em;text-transform:uppercase;font-weight:700;color:${C.cyan}">${E(cmd)}</td></tr></table></td></tr>`);
-  blocks.push(`<tr><td class="qv-px" bgcolor="#080D2A" style="background:#080D2A;background-image:linear-gradient(150deg,#070C26 0%,#0E1642 55%,${tn.deep} 150%);${px}padding-top:38px;padding-bottom:42px;font-family:${F}"><table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 22px"><tr><td width="64" height="64" align="center" valign="middle" bgcolor="${tn.tint}" style="background:${tn.tint};border:1px solid ${tn.line};border-radius:18px;width:64px;height:64px;font-size:30px;line-height:64px">${E(emoji)}</td></tr></table>${pill(tn.bg, tn.on, tn.bg2, `${E(typeLabel)}`)}${pill(pt.tint, '#F4F6FF', pt.line, `<span style="color:${pt.a}">●</span>&nbsp; ${E(prLabel)}`)}${badges.map((b) => { const bt = qvxTone(qvxHex(b.color, '') || tn.a); return pill(bt.bg, bt.on, bt.bg2, E(one(b.label, 30))); }).join('')}<h1 class="qv-h1" style="margin:14px 0 0;font-family:${F};font-size:32px;line-height:1.3;font-weight:800;color:#FFFFFF">${E(title)}</h1><table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 0"><tr><td width="56" height="4" bgcolor="${tn.a}" style="background:${tn.a};width:56px;height:4px;border-radius:4px;font-size:0;line-height:0">&nbsp;</td><td width="10" style="font-size:0;line-height:0">&nbsp;</td><td width="14" height="4" bgcolor="${C.cyan}" style="background:${C.cyan};width:14px;height:4px;border-radius:4px;font-size:0;line-height:0">&nbsp;</td></tr></table><p style="margin:18px 0 0;font-size:16.5px;line-height:1.75;color:${C.soft}">${summaryHtml}</p></td></tr>`);
-  blocks.push(`<tr><td class="qv-px" bgcolor="${C.card}" style="background:${C.card};padding:28px 40px 6px;font-family:${F}"><table role="presentation" class="qv-surface" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${C.surface}" style="background:${C.surface};border:1px solid ${C.line};border-radius:16px"><tr><td style="padding:4px 22px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${metaHtml}</table></td></tr></table></td></tr>`);
+  blocks.push(`<tr><td class="qv-px" bgcolor="${C.barBg}" style="background:${C.barBg};padding:18px 40px;border-bottom:1px solid ${C.barLine}"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-stack" align="left" style="font-family:${F};font-size:20px;line-height:1.4;font-weight:800;color:${C.barText}"><span style="color:${C.cyan}">◆</span>&nbsp;${E(brand)}</td><td class="qv-stack qv-stack2" align="right" style="font-family:${F};font-size:10.5px;line-height:1.5;letter-spacing:.16em;text-transform:uppercase;font-weight:700;color:${C.cyan}">${E(cmd)}</td></tr></table></td></tr>`);
+  const NV = '#0B1235', hd = C.dark || C.heroDark;
+  const heroBg = hd ? `linear-gradient(135deg,${NV} 0%,${qvxMix(tn.a, NV, C.dark ? 0.62 : 0.46)} 100%)` : `linear-gradient(135deg,${tn.tint} 0%,#FFFFFF 100%)`, heroFb = hd ? NV : tn.tint;
+  const hBadge = hd ? { bg: qvxMix(tn.a, NV, 0.7), line: qvxMix(tn.a, NV, 0.38) } : { bg: '#FFFFFF', line: tn.line };
+  const hPrio = hd ? { bg: qvxMix(pt.a, NV, 0.78), line: qvxMix(pt.a, NV, 0.42), fg: '#F4F6FF' } : { bg: pt.tint, line: pt.line, fg: pt.ink };
+  blocks.push(`<tr><td class="qv-px" bgcolor="${heroFb}" style="background:${heroFb};background-image:${heroBg};${px}padding-top:38px;padding-bottom:42px;font-family:${F}"><table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 22px"><tr><td width="64" height="64" align="center" valign="middle" bgcolor="${hBadge.bg}" style="background:${hBadge.bg};border:1px solid ${hBadge.line};border-radius:18px;width:64px;height:64px;font-size:30px;line-height:64px">${E(emoji)}</td></tr></table>${pill(tn.bg, tn.on, tn.bg2, `${E(typeLabel)}`)}${pill(hPrio.bg, hPrio.fg, hPrio.line, `<span style="color:${hd ? qvxLighten(pt.a, hPrio.bg, 4.5) : pt.a}">●</span>&nbsp; ${E(prLabel)}`)}${badges.map((b) => { const bt = tone(qvxHex(b.color, '') || tn.a); return pill(bt.bg, bt.on, bt.bg2, E(one(b.label, 30))); }).join('')}<h1 class="qv-h1" style="margin:14px 0 0;font-family:${F};font-size:32px;line-height:1.3;font-weight:800;color:${C.heroTitle}">${E(title)}</h1><table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:20px 0 0"><tr><td width="56" height="4" bgcolor="${hd ? qvxLighten(tn.a, heroFb, 3) : tn.a}" style="background:${hd ? qvxLighten(tn.a, heroFb, 3) : tn.a};width:56px;height:4px;border-radius:4px;font-size:0;line-height:0">&nbsp;</td><td width="10" style="font-size:0;line-height:0">&nbsp;</td><td width="14" height="4" bgcolor="${C.cyan}" style="background:${C.cyan};width:14px;height:4px;border-radius:4px;font-size:0;line-height:0">&nbsp;</td></tr></table><p style="margin:18px 0 0;font-size:16.5px;line-height:1.75;color:${C.heroSub}">${summaryHtml}</p></td></tr>`);
+  blocks.push(`<tr><td class="qv-px" bgcolor="${C.card}" style="background:${C.card};padding:28px 40px 6px;font-family:${F}"><table role="presentation" class="qv-surface" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${C.dark ? C.surface : tn.tint}" style="background:${C.dark ? C.surface : tn.tint};border:1px solid ${ml};border-radius:16px"><tr><td style="padding:4px 22px"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${metaHtml}</table></td></tr></table></td></tr>`);
 
   /* body card */
   const inner = [];
-  if (greetName) inner.push(`<p class="qv-t" style="margin:0 0 22px;font-size:20px;line-height:1.5;font-weight:800;color:#FFFFFF">${E(greetName)}</p>`);
-  inner.push(bodyB.h || '');
+  if (greetName) inner.push(`<p class="qv-t" style="margin:0 0 20px;font-size:20px;line-height:1.5;font-weight:800;color:${C.strong}">${E(greetName)}</p>`);
+  inner.push(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-panel" bgcolor="${tn.tint}" style="background:${tn.tint};border:1px solid ${tn.line};border-left:6px solid ${tn.a};border-radius:14px;padding:24px 26px 8px;font-family:${F};font-size:17.5px;line-height:1.85;color:${C.text}">${bodyB.h || ''}</td></tr></table>${qvxGap(26)}`);
   if (co) inner.push(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-tint" bgcolor="${co.tone.tint}" style="background:${co.tone.tint};border:1px solid ${co.tone.line};border-left:5px solid ${co.tone.a};border-radius:12px;padding:20px 22px"><p style="margin:0;font-size:12.5px;line-height:1.5;letter-spacing:.08em;text-transform:uppercase;font-weight:800;color:${co.tone.link}">${E(co.emoji)}&nbsp; ${E(co.title)}</p><p class="qv-ink" style="margin:8px 0 0;font-size:16.5px;line-height:1.75;color:${co.tone.ink}">${co.html}</p></td></tr></table>${qvxGap(24)}`);
   for (const c of sections) {
     const sb = qvxBlocks([String(c.body || '').trim(), ...(c.items && c.items.length ? [c.items.map((i) => '- ' + one(i, 240)).join('\n')] : [])].filter(Boolean).join('\n\n'), tn);
@@ -751,21 +770,21 @@ function qvxDispatch(spec) {
     inner.push(qvxGap(14));
   }
   if (actions.length) inner.push(`${qvxGap(6)}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-surface qv-line" bgcolor="${C.surface}" style="background:${C.surface};border:1px solid ${C.line};border-radius:16px;padding:22px 22px 10px"><p style="margin:0 0 14px;font-size:12.5px;line-height:1.5;letter-spacing:.08em;text-transform:uppercase;font-weight:800;color:${tn.link}">⚡&nbsp; ${E(qvxT(lang, 'Quick actions', 'দ্রুত করণীয়'))}</p>${actions.map(button).join('')}${clear}</td></tr></table>${qvxGap(14)}`);
-  if (help) inner.push(`${qvxGap(8)}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-surface qv-line" bgcolor="${C.surface}" style="background:${C.surface};border:1px solid ${C.line};border-radius:16px;padding:22px 22px 10px"><p class="qv-t" style="margin:0 0 6px;font-size:17px;line-height:1.5;font-weight:800;color:#FFFFFF">🛟&nbsp; ${E(qvxT(lang, 'Need a hand?', 'সহায়তা লাগবে?'))}</p><p class="qv-m" style="margin:0 0 16px;font-size:14.5px;line-height:1.75;color:${C.muted}">${dual('Our team is just one message away.', 'আমরা আছি আপনার পাশে—একটি বার্তা পাঠালেই হবে।')}</p>${supBtns.map((b) => button({ ...b, style: 'secondary' })).join('')}${clear}</td></tr></table>${qvxGap(14)}`);
-  inner.push(`${qvxGap(12)}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-line" height="1" style="border-top:1px solid ${C.line};font-size:0;line-height:0">&nbsp;</td></tr></table><p class="qv-m" style="margin:22px 0 0;font-size:15.5px;line-height:1.8;color:${C.muted}">${E(signLine)},<br><strong class="qv-t" style="font-size:17px;color:#FFFFFF">QVMPXT Core High-Command</strong><br><span style="font-size:14px;color:${C.faint}">${E(brand)}${byQv ? ' · QVMPXT' : ''}</span></p>`);
+  if (help) inner.push(`${qvxGap(8)}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-surface qv-line" bgcolor="${C.surface}" style="background:${C.surface};border:1px solid ${C.line};border-radius:16px;padding:22px 22px 10px"><p class="qv-t" style="margin:0 0 6px;font-size:17px;line-height:1.5;font-weight:800;color:${C.strong}">🛟&nbsp; ${E(qvxT(lang, 'Need a hand?', 'সহায়তা লাগবে?'))}</p><p class="qv-m" style="margin:0 0 16px;font-size:14.5px;line-height:1.75;color:${C.muted}">${dual('Our team is just one message away.', 'আমরা আছি আপনার পাশে—একটি বার্তা পাঠালেই হবে।')}</p>${supBtns.map((b) => button({ ...b, style: 'secondary' })).join('')}${clear}</td></tr></table>${qvxGap(14)}`);
+  inner.push(`${qvxGap(12)}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td class="qv-line" height="1" style="border-top:1px solid ${C.line};font-size:0;line-height:0">&nbsp;</td></tr></table><p class="qv-m" style="margin:22px 0 0;font-size:15.5px;line-height:1.8;color:${C.muted}">${E(signLine)},<br><strong class="qv-t" style="font-size:17px;color:${C.strong}">QVMPXT Core High-Command</strong><br><span style="font-size:14px;color:${C.faint}">${E(brand)}${byQv ? ' · QVMPXT' : ''}</span></p>`);
   blocks.push(`<tr><td class="qv-card qv-px qv-t" bgcolor="${C.card}" style="background:${C.card};${px}padding-top:34px;padding-bottom:42px;font-family:${F};font-size:17px;line-height:1.8;color:${C.text}">${inner.join('')}</td></tr>`);
 
   /* footer */
   const foot = [];
-  foot.push(`<p style="margin:0;font-size:17px;line-height:1.4;font-weight:800;color:#FFFFFF"><span style="color:${C.cyan}">◆</span>&nbsp;${E(brand)}${byQv ? ` <span style="font-weight:500;font-size:13px;color:${C.soft}">by QVMPXT</span>` : ''}</p>`);
-  if (S.tagline) foot.push(`<p style="margin:4px 0 0;font-size:13px;line-height:1.6;color:${C.soft}">${E(one(S.tagline, 120))}</p>`);
+  foot.push(`<p style="margin:0;font-size:17px;line-height:1.4;font-weight:800;color:${C.footBrand}"><span style="color:${C.cyan}">◆</span>&nbsp;${E(brand)}${byQv ? ` <span style="font-weight:500;font-size:13px;color:${C.footText}">by QVMPXT</span>` : ''}</p>`);
+  if (S.tagline) foot.push(`<p style="margin:4px 0 0;font-size:13px;line-height:1.6;color:${C.footText}">${E(one(S.tagline, 120))}</p>`);
   foot.push(`<p style="margin:8px 0 0;font-size:10.5px;line-height:1.5;letter-spacing:.14em;text-transform:uppercase;font-weight:700;color:${C.cyan}">${E(cmd)}</p>`);
-  if (footerLinks.length) foot.push(`<p style="margin:18px 0 0;font-size:14px;line-height:2">${footerLinks.map((l) => `<a href="${E(l.url)}" target="_blank" style="color:${C.cyan};text-decoration:underline">${E(l.label)}</a>`).join('&nbsp;&nbsp;·&nbsp;&nbsp;')}</p>`);
-  if (supBtns.length) foot.push(`<p style="margin:${footerLinks.length ? 2 : 18}px 0 0;font-size:13.5px;line-height:1.9;color:${C.soft}">${E(L1('Support', 'সহায়তা'))}: ${supBtns.map((b, i) => `<a href="${E(b.url)}" target="_blank" style="color:${C.cyan};text-decoration:underline">${E(i === 0 && supMail ? supMail : b.label + (supWa ? ' +' + supWa : ''))}</a>`).join('&nbsp;&nbsp;·&nbsp;&nbsp;')}</p>`);
-  foot.push(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td height="1" style="border-top:1px solid #1E2755;font-size:0;line-height:0;padding-top:0">&nbsp;</td></tr></table>`);
-  foot.push(`<p style="margin:14px 0 0;font-size:13px;line-height:1.75;color:${C.soft}">${S.footerNote ? E(one(S.footerNote, 300)) + '<br>' : ''}${dual('If you did not expect this email you can safely ignore it.', 'এই ইমেইলটি আপনার কাছে অপ্রত্যাশিত হলে নির্দ্বিধায় উপেক্ষা করুন।')}</p>`);
-  foot.push(`<p style="margin:12px 0 0;font-size:12px;line-height:1.8;color:${C.dim}">${ref ? `Ref. ${E(ref)} · ` : ''}${E(when)}<br>${to ? `${E(L1('Sent to', 'প্রাপক'))}: ${E(to)}<br>` : ''}${E(L1('Sent by', 'প্রেরক'))} ${E(brand)} · QVMPXT Core High-Command · © ${year} QVMPXT</p>`);
-  blocks.push(`<tr><td class="qv-px" bgcolor="${C.night}" style="background:${C.night};border-top:1px solid ${C.line};${px}padding-top:32px;padding-bottom:34px;font-family:${F};color:${C.soft}">${foot.join('')}</td></tr>`);
+  if (footerLinks.length) foot.push(`<p style="margin:18px 0 0;font-size:14px;line-height:2">${footerLinks.map((l) => `<a href="${E(l.url)}" target="_blank" style="color:${C.footLink};text-decoration:underline">${E(l.label)}</a>`).join('&nbsp;&nbsp;·&nbsp;&nbsp;')}</p>`);
+  if (supBtns.length) foot.push(`<p style="margin:${footerLinks.length ? 2 : 18}px 0 0;font-size:13.5px;line-height:1.9;color:${C.footText}">${E(L1('Support', 'সহায়তা'))}: ${supBtns.map((b, i) => `<a href="${E(b.url)}" target="_blank" style="color:${C.footLink};text-decoration:underline">${E(i === 0 && supMail ? supMail : b.label + (supWa ? ' +' + supWa : ''))}</a>`).join('&nbsp;&nbsp;·&nbsp;&nbsp;')}</p>`);
+  foot.push(`<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><td height="1" style="border-top:1px solid ${C.footLine};font-size:0;line-height:0;padding-top:0">&nbsp;</td></tr></table>`);
+  foot.push(`<p style="margin:14px 0 0;font-size:13px;line-height:1.75;color:${C.footText}">${S.footerNote ? E(one(S.footerNote, 300)) + '<br>' : ''}${dual('If you did not expect this email you can safely ignore it.', 'এই ইমেইলটি আপনার কাছে অপ্রত্যাশিত হলে নির্দ্বিধায় উপেক্ষা করুন।')}</p>`);
+  foot.push(`<p style="margin:12px 0 0;font-size:12px;line-height:1.8;color:${C.footDim}">${ref ? `Ref. ${E(ref)} · ` : ''}${E(when)}<br>${to ? `${E(L1('Sent to', 'প্রাপক'))}: ${E(to)}<br>` : ''}${E(L1('Sent by', 'প্রেরক'))} ${E(brand)} · QVMPXT Core High-Command · © ${year} QVMPXT</p>`);
+  blocks.push(`<tr><td class="qv-px" bgcolor="${C.footBg}" style="background:${C.footBg};border-top:1px solid ${C.footLine};${px}padding-top:32px;padding-bottom:34px;font-family:${F};color:${C.footText}">${foot.join('')}</td></tr>`);
 
   const html = `<!DOCTYPE html>
 <html lang="${lang === 'en' ? 'en' : 'bn'}" xmlns="http://www.w3.org/1999/xhtml" xmlns:v="urn:schemas-microsoft-com:vml" xmlns:o="urn:schemas-microsoft-com:office:office">
@@ -775,17 +794,17 @@ function qvxDispatch(spec) {
 <meta http-equiv="X-UA-Compatible" content="IE=edge">
 <meta name="x-apple-disable-message-reformatting">
 <meta name="format-detection" content="telephone=no,address=no,email=no,date=no,url=no">
-<meta name="color-scheme" content="dark">
-<meta name="supported-color-schemes" content="dark">
+<meta name="color-scheme" content="${C.dark ? 'dark' : 'light'}">
+<meta name="supported-color-schemes" content="${C.dark ? 'dark' : 'light'}">
 <title>${E(title)}</title>
 <!--[if mso]><xml><o:OfficeDocumentSettings><o:AllowPNG/><o:PixelsPerInch>96</o:PixelsPerInch></o:OfficeDocumentSettings></xml><![endif]-->
 <style>${css}</style>
 </head>
-<body class="qv-canvas" style="margin:0;padding:0;width:100%;background:${C.canvas};font-family:${F}">
+<body class="qv-canvas" style="margin:0;padding:0;width:100%;background:${C.canvas};background-image:${C.canvasImg};font-family:${F}">
 <div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all">${E(pre)}${'&zwnj;&nbsp;'.repeat(40)}</div>
-<table role="presentation" class="qv-canvas" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${C.canvas}" style="background:${C.canvas}"><tr><td align="center" style="padding:28px 12px">
+<table role="presentation" class="qv-canvas" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="${C.canvas}" style="background:${C.canvas};background-image:${C.canvasImg}"><tr><td align="center" style="padding:28px 12px">
 <!--[if mso]><table role="presentation" width="600" align="center" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
-<table role="presentation" class="qv-wrap" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;border-collapse:separate;border-radius:18px;overflow:hidden;border:1px solid ${C.line};box-shadow:0 18px 60px rgba(0,0,0,.55)">
+<table role="presentation" class="qv-wrap" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;border-collapse:separate;border-radius:18px;overflow:hidden;border:1px solid ${C.dark ? C.line : C.barLine};box-shadow:${C.shadow}">
 ${blocks.join('\n')}
 </table>
 <!--[if mso]></td></tr></table><![endif]-->
@@ -3165,7 +3184,7 @@ async function fdCommand(env, req, ctx, url, key, m, path, b) {
     const k = Object.prototype.hasOwnProperty.call(FD_MSG_META, b.kind) ? b.kind : 'notice', km = FD_MSG_META[k], parts = text.replace(/\r\n?/g, '\n').split('\n');
     const pr = b.project ? await fdOne(env, 'SELECT id,name,url FROM founder_projects WHERE id=?', fdStr(b.project, 60)) : null, lnk = pr && fdApp(env, pr);
     const sender = fdStr(b.sender, 40) || (pr && fdStr(pr.name, 40)) || 'QVMPXT', ttl = fdStr(b.title, 160) || (parts.length > 2 && parts[1].trim()) || subject, bdy = String(b.body || '').trim() ? String(b.body).slice(0, 20000) : parts.length > 2 ? parts.slice(2).join('\n').trim() || text : text;
-    const qm = qvxDispatch({ kind: k, sender, title: ttl, body: bdy, label: km.label, labelBn: km.bn, emoji: km.emoji, color: km.color, urgent: !!km.urgent, to, ref: rid(6), at: Date.now(),
+    const qm = qvxDispatch({ ...qvxExtras({ theme: b.theme, accent: b.accent, lang: b.lang }), kind: k, sender, title: ttl, body: bdy, label: km.label, labelBn: km.bn, emoji: km.emoji, color: km.color, urgent: !!km.urgent, to, ref: rid(6), at: Date.now(),
       support: { email: String(env.SUPPORT_EMAIL || env.OWNER_EMAIL || FOUNDER_EMAIL || ''), whatsapp: String(env.SUPPORT_WHATSAPP || FOUNDER_WA || '') }, tagline: /classs?phera/i.test(sender) ? QVX_TAG : '',
       buttons: lnk ? [{ ...qvxAppLabel(k, pr.name), url: lnk.base, style: 'primary' }] : [] });
     const r = await mailDeliver(env, to, subject, qm.html, qm.text);
