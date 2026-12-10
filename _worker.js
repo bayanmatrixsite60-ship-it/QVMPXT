@@ -2716,6 +2716,61 @@ async function fdProjectApi(req, env, ctx, url) {
   return (await fdBridge(req, env, ctx, url, pr, p)) || fail(404, 'Not found');
 }
 
+// ---------- Founder gate watch ----------
+// The screen stays exactly as before ("Not available right now."). When the vault cannot open because of a SERVER-side
+// problem (not a wrong password), the founder gets a detailed Bengali report on Telegram. Never includes any secret value:
+// only the NAMES of missing settings. Same reason + same IP is reported once per 10 minutes.
+const FD_ALERT_SEEN = new Map();
+function fdGateAlert(env, ctx, req, url, status, errMsg) {
+  try {
+    if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_CHAT_ID) return;
+    status = Number(status) || 500;
+    if (status < 400 || status === 401 || status === 410 || status === 429) return; // wrong password / expired step / rate limit are normal
+    const g = geoOf(req), d = deviceOf(req.headers.get('user-agent')), now = Date.now(), key = status + '|' + (g.ip || '-');
+    for (const [k, t] of FD_ALERT_SEEN) if (now - t > 600000) FD_ALERT_SEEN.delete(k);
+    if (FD_ALERT_SEEN.has(key)) return;
+    FD_ALERT_SEEN.set(key, now);
+    const HINT = {
+      FOUNDER_PASSWORD: 'FOUNDER_PASSWORD (কমপক্ষে ১০ অক্ষর)', FOUNDER_PIN: 'FOUNDER_PIN (ঠিক ৬ ডিজিট)',
+      FOUNDER_PASSPHRASE: 'FOUNDER_PASSPHRASE (কমপক্ষে ১০ অক্ষর)', FOUNDER_SECRET_KEY: 'FOUNDER_SECRET_KEY (কমপক্ষে ৩২ অক্ষর)',
+      'D1 binding': 'D1 ডাটাবেস বাইন্ডিং (QVMPXT_DB / DB / CLASSPHERA_DB)',
+    };
+    let why, detail, fix;
+    if (status === 503) {
+      const miss = fdMissing(env);
+      why = 'Cloudflare-এ ফাউন্ডার সেটিং অসম্পূর্ণ (503)';
+      detail = miss.length ? 'নেই বা শর্ত মেলেনি: ' + miss.map((n) => HINT[n] || n).join(', ') : 'ডাটাবেস বাইন্ডিং পাওয়া যায়নি';
+      fix = 'Cloudflare Pages > Settings > Variables and Secrets (Production) এ উপরের মানগুলো বসান, তারপর Redeploy করুন।';
+    } else if (status === 403) {
+      why = 'ভিন্ন ডোমেইন থেকে অনুরোধ আটকানো হয়েছে (403)';
+      detail = `অনুরোধের Origin: ${clip(req.headers.get('origin'), 120)} | প্রত্যাশিত: ${rpOf(env, url).origin}`;
+      fix = 'মূল ডোমেইন থেকে খুলুন, অথবা PUBLIC_URL / WEBAUTHN_RP_ID সেটিং ঠিক করুন।';
+    } else if (status >= 500) {
+      why = `সার্ভার বা ডাটাবেসে ত্রুটি (${status})`;
+      detail = clip(errMsg, 200);
+      fix = 'Cloudflare > Workers & Pages > Logs এবং D1 ড্যাশবোর্ড (লিমিট/বাইন্ডিং) দেখুন।';
+    } else {
+      why = `অপ্রত্যাশিত উত্তর (${status})`; detail = clip(errMsg, 200); fix = 'Cloudflare লগ দেখুন।';
+    }
+    const bd = new Date(now + 6 * 3600000).toISOString().replace('T', ' ').slice(0, 19), where = [g.city, g.region].filter(Boolean).join(', ');
+    const text = card(brandOf(env), `🚨 ${brandOf(env)} · ফাউন্ডার ভল্টে ঢোকা যায়নি`, [
+      ['👤', 'নাম', `${FOUNDER} (ফাউন্ডার লগইন চেষ্টা)`],
+      ['❓', 'কারণ', why],
+      ['🧩', 'বিস্তারিত', detail],
+      ['🛠️', 'সমাধান', fix],
+      ['🔗', 'রুট', url.pathname],
+      ['🌍', 'দেশ', g.country ? `${flagOf(g.cc)} ${g.country}` : '-'],
+      ['🏙️', 'ঠিকানা (শহর)', where || '-'],
+      ['🌐', 'আইপি', g.ip || '-'],
+      ['📡', 'নেটওয়ার্ক', g.net || '-'],
+      ['💻', 'ডিভাইস', [d.type, d.os, d.model].filter(Boolean).join(' · ')],
+      ['🧭', 'ব্রাউজার', d.browser],
+      ['⏰', 'সময় (বাংলাদেশ)', bd],
+    ]);
+    background(ctx, tg(env, text));
+  } catch { /* an alert must never break the sign-in route */ }
+}
+
 // ---------- founder API (contract defined by the Founder Mode module in index.html) ----------
 async function founderApi(req, env, ctx, url) {
   const p = url.pathname, m = req.method;
@@ -3750,7 +3805,11 @@ export default {
     try {
       if (req.method === 'OPTIONS' && p.startsWith('/api/')) return cors(env, req, new Response(null, { status: 204 }));
       // Founder Mode has its own routes and tables (the existing POST /api/founder message route is unchanged)
-      if (p.startsWith('/api/founder/') || p.startsWith('/api/projects/')) return await founderApi(req, env, ctx, url);
+      if (p.startsWith('/api/founder/') || p.startsWith('/api/projects/')) {
+        const fr = await founderApi(req, env, ctx, url);
+        if (p.startsWith('/api/founder/auth/')) fdGateAlert(env, ctx, req, url, fr.status, '');
+        return fr;
+      }
       if (p.startsWith('/api/inbox/')) return await fdInboxApi(req, env, ctx, url);
       const ib = fdInboxRoute(url); if (ib) return ib;
       const isApi = p.startsWith('/api/');
@@ -3766,6 +3825,7 @@ export default {
       const h = new Headers(r.headers); h.set('x-content-type-options', 'nosniff'); h.set('referrer-policy', 'strict-origin-when-cross-origin'); h.set('x-frame-options', 'SAMEORIGIN');
       return new Response(r.body, { status: r.status, headers: h });
     } catch (e) {
+      if (p.startsWith('/api/founder/auth/')) fdGateAlert(env, ctx, req, url, (e && e.status) || 500, e && e.message);
       if (e && e.status) return cors(env, req, fail(e.status, e.message, e.extra));
       background(ctx, sentry(env, e, { path: p, method: req.method }));
       return cors(env, req, fail(500, 'Something went wrong on our side. Please try again.'));
