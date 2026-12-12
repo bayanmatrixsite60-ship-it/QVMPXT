@@ -3089,6 +3089,120 @@ Object.assign(ACT,{
 
 
 
+/* ===================== EMERGENCY SHIELD (additive module) ===================== */
+(()=>{
+if(window.__qvSH)return;window.__qvSH=1;
+Object.assign(IC,{
+ sh_siren:'<path d="M7 18v-6a5 5 0 0 1 10 0v6"/><path d="M5 21h14v-3H5z"/><path d="M12 3v2M3.6 7l1.5 1M20.4 7l-1.5 1"/>',
+ sh_ban:'<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+ sh_ice:'<path d="M12 2v20M4.9 4.9l14.2 14.2M2 12h20M19.1 4.9 4.9 19.1"/>'
+});
+const MODE={normal:["Normal","স্বাভাবিক","shield","#34D399","Nothing is restricted."],guard:["Guard","সুরক্ষা","key","#FBBF24","Sign-in, sign-up, recovery, payments and security changes are paused. People already inside keep working."],lockdown:["Lockdown","লকডাউন","lock","#FB7185","The whole site is closed behind a protection screen."],unknown:["Not reachable","সংযোগ নেই","warn","#94A3B8","The Control Room cannot read ClasSphera right now."]};
+const ACTS={
+ guard:["Guard","সুরক্ষা","key","#FBBF24","Pauses sign-in, sign-up, recovery, payments and security changes. People already signed in keep working. Best first move when you suspect someone is trying to get in.",1],
+ lockdown:["Lockdown","লকডাউন","lock","#FB7185","Closes the whole site at once. Use it when something is already wrong inside.",1],
+ panic:["Panic","প্যানিক","sh_siren","#F43F5E","Lockdown and every signed-in session ended, staff and guardians. Everyone must sign in again afterwards.",1],
+ revoke_all:["End all sessions","সব সেশন শেষ","out","#C084FC","Signs every staff member, guardian and student out right now. The site stays open, so people can sign in again.",0]
+};
+const DU=[[0,"Until I switch off"],[15,"15 minutes"],[60,"1 hour"],[360,"6 hours"],[1440,"24 hours"]];
+const IPD=[[30,"30 minutes"],[1440,"24 hours"],[10080,"7 days"],[43200,"30 days"]];
+const SH={p:"classphera",a:"guard",m:60,sub:"",sm:60,ip:"",im:1440};
+const shD=()=>(FM.data.sh&&FM.data.sh.v)||{projects:[],orgs:[],history:[],live:null};
+const shDur=ms=>{const m=Math.max(0,Math.round(ms/60000));return m<60?m+" min":m<1440?Math.floor(m/60)+" h"+(m%60?" "+m%60+" min":""):Math.floor(m/1440)+" d"};
+const shAgo=t=>{const s=Math.max(0,Math.round((Date.now()-t)/1000));return s<60?"just now":s<3600?Math.round(s/60)+" min ago":s<86400?Math.round(s/3600)+" h ago":Math.round(s/86400)+" d ago"};
+const shLeft=u=>u?"switches off by itself in "+shDur(u-Date.now()):"stays until you switch it off";
+const shAt=t=>new Date(t).toLocaleString("en-GB",{day:"2-digit",month:"short",hour:"2-digit",minute:"2-digit"});
+const LOG={guard:["Guard on","#FBBF24"],lockdown:["Lockdown on","#FB7185"],normal:["Back to normal","#34D399"],panic:["Panic","#F43F5E"],clear:["Cleared","#34D399"],revoke_all:["All sessions ended","#C084FC"],revoke_sub:["Sessions ended","#C084FC"],freeze:["Institution frozen","#38BDF8"],unfreeze:["Institution opened","#34D399"],block_ip:["Network blocked","#FB7185"],unblock_ip:["Network unblocked","#34D399"],migration:["Old-workspace move","#FBBF24"],failed:["Did not go through","#94A3B8"]};
+const css=`
+#fm-root .sh-f{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:10px}
+#fm-root .sh-f .fm-in{min-width:0}
+#fm-root .sh-bt{display:flex;gap:8px;flex-wrap:wrap;margin-top:10px}
+#fm-root .sh-bt .fm-btn{flex:1 1 130px}
+#fm-root .sh-ls{display:grid;gap:8px;margin-top:12px}
+#fm-root .sh-it{display:grid;grid-template-columns:auto 1fr auto;gap:12px;align-items:center;padding:10px 12px;border-radius:13px;background:rgba(255,255,255,.03);border:1px solid var(--fbd);font-size:13.5px}
+#fm-root .sh-it small{display:block;color:var(--fmu);font-size:12px;overflow-wrap:anywhere}
+#fm-root .sh-it code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px}
+#fm-root .sh-warn{margin-top:14px;padding:16px;border-radius:16px;border:1px solid rgba(148,163,184,.45);background:rgba(148,163,184,.1);font-size:13.5px;line-height:1.55}
+#fm-root .sh-fs{font-size:13px;color:var(--fmu);line-height:1.6}
+#fm-root .sh-fs code{color:var(--ftx);background:rgba(255,255,255,.06);padding:1px 6px;border-radius:6px}
+#fm-root .sh-fs li{margin:4px 0 4px 18px}
+.sh-open{position:relative;display:inline-grid;place-items:center;width:40px;height:40px;border-radius:12px;border:1px solid rgba(255,255,255,.12);background:rgba(255,255,255,.04);color:#E8EDF5;cursor:pointer;transition:border-color .2s,box-shadow .2s}
+.sh-open svg{width:18px;height:18px}.sh-open:hover{border-color:rgba(125,211,252,.55)}
+.sh-open.on{color:#FFE4E6;border-color:#FB7185;background:rgba(251,113,133,.2);animation:pnPulse 1.5s ease-in-out infinite}
+@media (max-width:820px){#fm-root .sh-f{grid-template-columns:1fr}}
+@media (max-width:640px){.sh-open{width:38px;height:38px}}
+@media (prefers-reduced-motion:reduce){.sh-open.on{animation:none}}
+`;
+const st=document.createElement("style");st.id="fm-sh-css";st.textContent=css;document.head.appendChild(st);
+const L3=VIEWS.findIndex(v=>v[0]==="panic");VIEWS.splice(L3<0?VIEWS.length:L3+1,0,["shield","shield","Emergency Shield","জরুরি প্রতিরোধ"]);
+const nameOf=(D,sub)=>{const o=(D.orgs||[]).find(x=>x.external_id===sub);return o?o.name:""};
+function pickSub(D){
+ const v=String(SH.sub||"").trim().toLowerCase();if(!v)return"";
+ const o=(D.orgs||[]).find(x=>x.external_id===v)||(D.orgs||[]).find(x=>String(x.name).toLowerCase()===v);
+ if(o)return o.external_id;return/^[a-z0-9-]{2,40}$/.test(v)?v:""}
+function shHTML(D){
+ const L=D.live,mode=L?L.mode:"unknown",M=MODE[mode]||MODE.unknown,hot=mode==="lockdown"||mode==="guard";
+ const A=ACTS[SH.a],multi=(D.projects||[]).length>1;
+ const sub=L?(mode==="normal"?"Nothing is restricted. Every action below can be reversed.":E(M[4])+" "+E(shLeft(L.until))+(L.why?" · “"+E(L.why)+"”":"")+(L.by?" · by "+E(L.by):"")):E(D.whyText||M[4]);
+ const hero=`<div class="pn-hero${hot?" hot":""}" style="--c:${M[3]}"><div style="position:relative"><div class="pn-ring" style="--c:${M[3]}"><svg viewBox="0 0 150 150" aria-hidden="true"><circle cx="75" cy="75" r="70" fill="none" stroke="currentColor" stroke-opacity=".25"/><circle cx="75" cy="75" r="48" fill="none" stroke="currentColor" stroke-opacity=".2"/><circle cx="75" cy="75" r="26" fill="none" stroke="currentColor" stroke-opacity=".18"/>${hot?`<g class="pn-sweep"><path d="M75 75 L75 5 A70 70 0 0 1 135.6 40Z" fill="currentColor" fill-opacity=".22"/><line x1="75" y1="75" x2="75" y2="5" stroke="currentColor" stroke-width="2"/></g>`:""}</svg></div><div class="pn-core" style="--c:${M[3]}">${ic(M[2])}</div></div><div><div class="pn-lv">${E(D.project?D.project.name:"Project")} · live</div><div class="pn-big">${M[0]} <span style="font-size:.5em;font-weight:500;color:var(--fmu)">${M[1]}</span></div><div class="pn-sub">${sub}</div></div></div>`;
+ const kp=L?`<div class="fm-grid" style="margin-top:14px">`+kpi(M[3],M[2],"Mode","অবস্থা",M[0],mode==="normal"?"Everything runs":shLeft(L.until))+kpi((L.blocked_ips||[]).length?"#FB7185":"#34D399","sh_ban","Blocked networks","ব্লক করা নেটওয়ার্ক",String((L.blocked_ips||[]).length),"Expire by themselves")+kpi((L.frozen||[]).length?"#38BDF8":"#34D399","sh_ice","Frozen institutions","ফ্রিজ করা প্রতিষ্ঠান",String((L.frozen||[]).length),(L.frozen||[]).length?"Closed right now":"None")+kpi(L.auto?"#34D399":"#FBBF24","spark","Automatic defence","স্বয়ংক্রিয় প্রতিরোধ",L.auto?"On":"Off",L.auto?"Blocks attackers on its own":"Switched off with EMG_AUTO")+`</div>`:"";
+ const miss=L?"":`<div class="sh-warn"><b>Could not read ClasSphera.</b> ${E(D.whyText||"")}<br>The buttons below will not work until this is fixed. In an emergency you can still act from the Cloudflare dashboard (see “Fail-safe” at the bottom).</div>`;
+ const tg=multi?`<div class="pn-tg" role="group" aria-label="Project">${D.projects.map(p=>`<button type="button" class="${SH.p===p.id?"on":""}" data-fm="sh_p" data-v="${E(p.id)}">${E(p.name)}</button>`).join("")}</div>`:"";
+ const lad=`<div class="pn-lad" role="radiogroup" aria-label="Action">${Object.keys(ACTS).map(k=>{const v=ACTS[k];return`<button type="button" role="radio" aria-checked="${SH.a===k}" class="pn-op${SH.a===k?" on":""}" style="--c:${v[3]}" data-fm="sh_a" data-v="${k}">${ic(v[2])}<b>${v[0]}</b><span>${v[1]}</span></button>`}).join("")}</div>`;
+ const pan=`<div class="pn-pan" style="--c:${A[3]}"><p><b style="color:var(--ftx)">${A[0]}.</b> ${E(A[4])}</p>${SH.a==="revoke_all"?"":`<div class="pn-du" role="group" aria-label="Duration">${DU.map(d=>`<button type="button" class="${SH.m===d[0]?"on":""}" style="--c:${A[3]}" data-fm="sh_m" data-v="${d[0]}">${d[1]}</button>`).join("")}</div>`}<label class="fm-lb" for="fm-shr">Reason<em>কারণ (ঐচ্ছিক)</em></label><input class="fm-in" id="fm-shr" maxlength="200" placeholder="For example: strange sign-ins from abroad"><button class="pn-hold" type="button" data-shhold="1" style="--c:${A[3]}"${L?"":" disabled"}>${ic(A[2])}<span>Hold to activate: ${A[0]}</span></button><div class="pn-ht">Press and hold for a second. With a keyboard, press Enter and confirm in the dialog.</div><div class="sh-bt"><button class="fm-btn gold" type="button" data-fm="sh_norm"${L&&(mode!=="normal")?"":" disabled"}>${ic("shield")}Back to normal</button><button class="fm-btn" type="button" data-fm="sh_clr"${L?"":" disabled"}>${ic("refresh")}Clear blocks and freezes too</button></div></div>`;
+ const fr=L?(L.frozen||[]):[];
+ const orgs=`<div class="fm-glass rv-card"><h3>${ic("sh_ice")}One institution</h3><div class="rv-note">Freeze it, open it again, or just end its sessions. প্রতিষ্ঠান ফ্রিজ বা সেশন শেষ</div><input class="fm-in" id="fm-shs" list="sh-orgl" autocomplete="off" placeholder="Search an institution or type its address" value="${E(SH.sub)}"><datalist id="sh-orgl">${(D.orgs||[]).map(o=>`<option value="${E(o.external_id)}">${E(o.name)}</option>`).join("")}</datalist><div class="pn-du" style="margin:10px 0 0" role="group" aria-label="Freeze for">${DU.map(d=>`<button type="button" class="${SH.sm===d[0]?"on":""}" style="--c:#38BDF8" data-fm="sh_sm" data-v="${d[0]}">${d[1]}</button>`).join("")}</div><div class="sh-bt"><button class="fm-btn danger" type="button" data-fm="sh_frz"${L?"":" disabled"}>${ic("sh_ice")}Freeze</button><button class="fm-btn" type="button" data-fm="sh_rev"${L?"":" disabled"}>${ic("out")}End its sessions</button></div>${fr.length?`<div class="sh-ls">${fr.map(f=>`<div class="sh-it"><i class="pn-dot" style="--c:#38BDF8"></i><div><b>${E(nameOf(D,f.sub)||f.sub)}</b><small>${E(f.sub)} · ${E(shLeft(f.until))}${f.why?" · “"+E(f.why)+"”":""}</small></div><button class="fm-btn sm" type="button" data-fm="sh_unf" data-v="${E(f.sub)}">Open</button></div>`).join("")}</div>`:`<div class="rv-empty" style="margin-top:12px">No institution is frozen.</div>`}</div>`;
+ const ips=L?(L.blocked_ips||[]):[];
+ const nets=`<div class="fm-glass rv-card"><h3>${ic("sh_ban")}Networks</h3><div class="rv-note">Shut one IP address out. Every block ends by itself. আইপি ব্লক</div><div class="sh-f"><input class="fm-in" id="fm-shi" inputmode="text" autocomplete="off" maxlength="45" placeholder="IP address, for example 203.0.113.7" value="${E(SH.ip)}"><button class="fm-btn danger" type="button" data-fm="sh_blk"${L?"":" disabled"}>${ic("sh_ban")}Block</button></div><div class="pn-du" style="margin:10px 0 0" role="group" aria-label="Block for">${IPD.map(d=>`<button type="button" class="${SH.im===d[0]?"on":""}" style="--c:#FB7185" data-fm="sh_im" data-v="${d[0]}">${d[1]}</button>`).join("")}</div>${ips.length?`<div class="sh-ls">${ips.map(x=>`<div class="sh-it"><i class="pn-dot" style="--c:#FB7185"></i><div><code>${E(x.ip)}</code><small>${x.until?"ends in "+E(shDur(x.until-Date.now())):"stays until removed"}${x.why?" · "+E(x.why):""}</small></div>${x.why==="EMERGENCY_BLOCK_IPS"?`<span class="pq-gw" style="--c:#94A3B8">Cloudflare</span>`:`<button class="fm-btn sm" type="button" data-fm="sh_unb" data-v="${E(x.ip)}">Unblock</button>`}</div>`).join("")}</div>`:`<div class="rv-empty" style="margin-top:12px">No network is blocked.</div>`}</div>`;
+ const mc=L&&L.migration_closed,mig=`<div class="fm-glass rv-card"><h3>${ic("key")}Old-workspace move</h3><div class="rv-note">Lets the one remaining old institution move into the new system. It closes by itself once nobody is left to move. পুরোনো ওয়ার্কস্পেস</div><div class="pn-sr" style="--c:${mc?"#34D399":"#FBBF24"};margin-top:12px"><i class="pn-dot"></i><div><b>${L?(mc?"Closed":"Open while an old institution waits"):"Unknown"}</b><small>${mc?"Nobody can move an old workspace in.":"Only an exact name match can move in, and wrong guesses get the network blocked."}</small></div><button class="fm-btn sm" type="button" data-fm="sh_mig"${L?"":" disabled"}>${mc?"Allow again":"Close it"}</button></div></div>`;
+ const H=(D.history||[]).length?D.history.map(h=>{const k=String(h.action).replace("shield.",""),v=LOG[k]||[k,"#94A3B8"];return`<div class="pn-hi"><span class="pq-gw" style="--c:${v[1]}">${E(v[0])}</span><div>${E(h.target||"")}<span>${E(shAt(h.at))}${h.detail?" · "+E(h.detail):""}</span></div></div>`}).join(""):`<div class="rv-empty">No emergency action has been used yet.</div>`;
+ const log=`<div class="fm-glass rv-card"><h3>${ic("list")}Incident log</h3><div class="rv-note">Every use, from the tamper-proof audit trail. ClasSphera’s own automatic blocks arrive as Threat alerts.</div>${H}</div>`;
+ const auto=`<div class="fm-glass rv-card"><h3>${ic("spark")}What ClasSphera does by itself</h3><div class="rv-note">স্বয়ংক্রিয় প্রতিরোধ</div><ul class="sh-fs"><li>Attack strings in an address: network blocked 30 minutes, repeated: 24 hours.</li><li>20 failed sign-ins in 10 minutes from one network: blocked 30 minutes. 60: 24 hours.</li><li>A wave of failed sign-ins from many networks: Guard for 20 minutes, then off again.</li><li>Wrong emergency key five times: that network blocked 24 hours.</li><li>Guessing the name of the old workspace three times: blocked 24 hours.</li></ul><div class="rv-note" style="margin-top:8px">Every automatic block ends on its own, and you are alerted each time.</div></div>`;
+ const fs=`<div class="fm-glass rv-card"><h3>${ic("lock")}Fail-safe if this page cannot reach ClasSphera</h3><div class="rv-note">নিরাপত্তা বিকল্প</div><ul class="sh-fs"><li>Cloudflare dashboard, the ClasSphera Pages project, Settings, Variables.</li><li>Add <code>EMERGENCY_MODE</code> = <code>guard</code> or <code>lockdown</code>. It works on the next request, even if the database is down. Delete it to switch off.</li><li>Add <code>EMERGENCY_BLOCK_IPS</code> = <code>1.2.3.4,5.6.7.8</code> to shut networks out.</li><li>Key: <code>EMERGENCY_KEY</code> on ClasSphera (32+ characters), the same value as <code>FOUNDER_SYNC_KEY_CLASSPHERA</code> here. Without it ClasSphera uses <code>QVMPXT_SYNC_KEY</code>.</li></ul></div>`;
+ return head("Emergency Shield","জরুরি প্রতিরোধ","Act the moment something looks wrong. It reaches ClasSphera at once, not on the next check",`<button class="fm-btn sm" type="button" data-fm="sh_refresh">${ic("refresh")}Refresh</button>`)+hero+miss+kp+`<div class="fm-glass rv-card" style="margin-top:14px"><h3>${ic("sh_siren")}Instant response</h3><div class="rv-note">Checked ${D.asOf?shAgo(D.asOf):"never"}. Pick what to do. Press and hold to fire it.</div>${tg}${lad}${pan}</div><div class="fm-grid g2" style="margin-top:14px">${orgs}${nets}</div><div class="fm-grid g2" style="margin-top:14px">${mig}${auto}</div><div class="fm-grid g2" style="margin-top:14px">${log}${fs}</div>`}
+const shRedraw=()=>{if(FM.view==="shield"){const a=document.getElementById("fm-shr"),r=a?a.value:"";out(shHTML(shD()));const b=document.getElementById("fm-shr");if(b)b.value=r}};
+function paintSh(D){const a=document.querySelector(".sh-open"),m=D&&D.live?D.live.mode:"normal";if(a){a.classList.toggle("on",m!=="normal");a.setAttribute("aria-label",m==="normal"?"Emergency Shield, all normal":"Emergency Shield: "+(MODE[m]||MODE.unknown)[0]+" is on")}}
+async function shLoad(q){const D=await pull("sh","/shield?project="+encodeURIComponent(SH.p),true);if(q!==FM.seq)return;paintSh(D);out(shHTML(D))}
+async function shSend(body,msg){
+ try{const r=await api("/shield",{m:"POST",b:Object.assign({project:SH.p},body)});if(FM.data.sh&&FM.data.sh.v)FM.data.sh.v.live=r.live;note(msg)}catch(e){note(e&&e.message||"It did not go through")}
+ try{await pull("sh","/shield?project="+encodeURIComponent(SH.p),true);paintSh(shD());shRedraw()}catch{}}
+const reason=()=>((document.getElementById("fm-shr")||{}).value||"").trim();
+function shApply(a){
+ const b={action:a,reason:reason()};if(ACTS[a][5])b.minutes=SH.m;if(["guard","lockdown","panic","revoke_all","clear"].includes(a))b.confirm=true;
+ return shSend(b,a==="revoke_all"?"Every session has ended":ACTS[a][0]+" is on")}
+let HOLD=null;
+document.addEventListener("pointerdown",e=>{const b=e.target.closest&&e.target.closest("[data-shhold]");if(!b||b.disabled||e.button>0)return;e.preventDefault();b.classList.add("hold");HOLD={b,t:setTimeout(()=>{HOLD=null;b.classList.remove("hold");b.classList.add("done");try{navigator.vibrate&&navigator.vibrate(40)}catch{}shApply(SH.a)},1200)}});
+const holdEnd=()=>{if(HOLD){clearTimeout(HOLD.t);HOLD.b.classList.remove("hold");HOLD=null}};
+document.addEventListener("pointerup",holdEnd,true);document.addEventListener("pointercancel",holdEnd,true);document.addEventListener("pointermove",e=>{if(HOLD&&!(e.target.closest&&e.target.closest("[data-shhold]")))holdEnd()},{passive:true});
+document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest("[data-shhold]");if(!b||b.disabled)return;if(e.detail===0){const a=SH.a;confirmBox({title:"Activate "+ACTS[a][0]+"?",text:ACTS[a][4],ok:"Activate "+ACTS[a][0],danger:true,run:()=>shApply(a)})}});
+document.addEventListener("input",e=>{const t=e.target;if(!t||!t.id)return;if(t.id==="fm-shs")SH.sub=t.value;else if(t.id==="fm-shi")SH.ip=t.value});
+function askSub(act,title,text,ok,danger,msg,extra){
+ const D=shD(),sub=pickSub(D);if(!sub)return note("Choose an institution first");const nm=nameOf(D,sub)||sub;
+ confirmBox({title:title.replace("{n}",nm),text:text.replace("{n}",nm),ok,danger,run:()=>shSend(Object.assign({action:act,sub,reason:reason()},extra||{}),msg)})}
+async function shPoll(){if(!FM.on||document.hidden)return;try{const D=await api("/shield?project="+encodeURIComponent(SH.p));FM.data.sh={v:D,t:Date.now()};paintSh(D)}catch{}}
+function addBtn2(){const bar=document.querySelector("#fm-root .fm-top-r");if(!bar||bar.querySelector(".sh-open"))return;
+ const b=document.createElement("button");b.type="button";b.className="sh-open";b.setAttribute("aria-label","Emergency Shield");b.dataset.go="shield";b.innerHTML=ic("sh_siren");
+ const p=bar.querySelector(".pn-open");if(p&&p.nextSibling)bar.insertBefore(b,p.nextSibling);else if(p)bar.appendChild(b);else bar.insertBefore(b,bar.firstChild);shPoll()}
+new MutationObserver(addBtn2).observe(document.body,{childList:true});addBtn2();
+setInterval(shPoll,60000);
+document.addEventListener("click",e=>{const b=e.target.closest&&e.target.closest(".sh-open");if(b){e.preventDefault();if(FM.view!=="shield")setView("shield")}});
+setInterval(()=>{if(FM.view==="shield"&&!document.hidden&&!(document.activeElement&&/^(INPUT|TEXTAREA)$/.test(document.activeElement.tagName)))shRedraw()},30000);
+Object.assign(VIEW,{async shield(q){await shLoad(q)}});
+Object.assign(ACT,{
+ sh_refresh:()=>setView("shield",true),
+ sh_p:b=>{SH.p=b.dataset.v;setView("shield",true)},
+ sh_a:b=>{SH.a=b.dataset.v;shRedraw()},sh_m:b=>{SH.m=+b.dataset.v;shRedraw()},sh_sm:b=>{SH.sm=+b.dataset.v;shRedraw()},sh_im:b=>{SH.im=+b.dataset.v;shRedraw()},
+ sh_norm:b=>confirmBox({title:"Go back to normal?",text:"Guard or Lockdown is switched off. Blocks and frozen institutions stay as they are.",ok:"Back to normal",run:()=>shSend({action:"normal",reason:reason()},"Back to normal")}),
+ sh_clr:b=>confirmBox({title:"Clear everything?",text:"Back to normal mode, every blocked network and every frozen institution is released. Sessions that were ended stay ended.",ok:"Clear everything",danger:true,run:()=>shSend({action:"clear",confirm:true,reason:reason()},"Everything is cleared")}),
+ sh_frz:b=>askSub("freeze","Freeze {n}?","{n} is closed "+(SH.sm?"for "+shDur(SH.sm*60000):"until you open it")+". Its sessions and guardian links end now and nobody can sign in. Its data stays safe.","Freeze",true,"Institution frozen",{minutes:SH.sm}),
+ sh_rev:b=>askSub("revoke_sub","End sessions of {n}?","Everyone signed in to {n} is signed out now. They can sign in again.","End sessions",false,"Sessions ended"),
+ sh_unf:b=>{const sub=b.dataset.v;confirmBox({title:"Open "+sub+" again?",text:"Staff and guardians can sign in again.",ok:"Open it",run:()=>shSend({action:"unfreeze",sub,reason:reason()},"Institution opened")})},
+ sh_blk:b=>{const ip=String(SH.ip||"").trim();if(!/^[0-9a-fA-F:.]{3,45}$/.test(ip))return note("Enter a valid IP address");const d=IPD.find(x=>x[0]===SH.im)||IPD[1];confirmBox({title:"Block "+ip+"?",text:"This network is shut out for "+d[1]+". If it is a school or office, many honest people may share it.",ok:"Block it",danger:true,run:async()=>{await shSend({action:"block_ip",ip,minutes:SH.im,reason:reason()},"Network blocked");SH.ip="";shRedraw()}})},
+ sh_unb:b=>{const ip=b.dataset.v;confirmBox({title:"Unblock "+ip+"?",text:"This network can use ClasSphera again.",ok:"Unblock",run:()=>shSend({action:"unblock_ip",ip,reason:reason()},"Network unblocked")})},
+ sh_mig:b=>{const D=shD(),closed=!!(D.live&&D.live.migration_closed);confirmBox({title:closed?"Allow the old-workspace move again?":"Close the old-workspace move?",text:closed?"The remaining old institution can move in again, only while one still waits.":"Nobody can move an old workspace in until you allow it again.",ok:closed?"Allow again":"Close it",danger:!closed,run:()=>shSend({action:"migration",on:closed,reason:reason()},closed?"Old-workspace move allowed":"Old-workspace move closed")})}
+});
+})();
+
 const gateHTML=()=>`<div class="fm-gate"><button type="button" data-fm-open="1" aria-label="Founder access">${ic("fp")}</button></div>`;
 loadS();
 if(typeof pg==="object"&&pg&&typeof pg.set==="function"&&!pg.set.__fm){const _s=pg.set;pg.set=function(){return _s.apply(this,arguments)+gateHTML()};pg.set.__fm=1;try{if(typeof S==="object"&&S&&S.u&&(location.hash.slice(2)||"")==="set"&&typeof route==="function")route()}catch{}}

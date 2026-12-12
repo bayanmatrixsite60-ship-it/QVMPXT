@@ -2862,6 +2862,7 @@ async function founderApi(req, env, ctx, url) {
   if (key === 'POST /payq/decide') { const r = await fdPayqDecide(env, req, b); return r instanceof Response ? r : json(r); }
   if (key === 'GET /panic') return json(await fdPanicState(env));
   if (key === 'POST /panic') { const r = await fdPanicSet(env, req, b); return r instanceof Response ? r : json(r); }
+  { const sh = await fdShield(env, req, key, b, url); if (sh) return sh; }
   if (key === 'GET /revenue') return json(await fdRevenue(env));
   if (key === 'GET /renewals') return json(await fdRenewals(env));
   if (key === 'GET /overview') return json(await fdOverview(env));
@@ -3514,6 +3515,57 @@ async function fdPanicSet(env, req, b) {
     await fdAudit(env, req, 'panic.' + level, t.name, (mins && level !== 'calm' ? mins + ' min · ' : level === 'calm' ? '' : 'until switched off · ') + reason, t.id);
   }
   return { ok: true, level, until };
+}
+
+// =====================================================================================================================
+// EMERGENCY SHIELD (additive). Instant incident response for ClasSphera, called from the Control Room.
+//   GET  /api/founder/shield?project=classphera   live state (read straight from ClasSphera) + institutions + incident log
+//   POST /api/founder/shield  {project, action, minutes, sub, ip, reason, on, confirm}
+// It relays to ClasSphera's POST /api/qv/emergency with the same FOUNDER_SYNC_KEY_CLASSPHERA key the other orders use. Unlike the
+// panic ladder (which ClasSphera picks up on its next 15 second pull), these take effect the moment the call arrives. Every use is
+// written to the hash-chained audit trail. Behind the 5-layer founder sign-in like everything else in /api/founder.
+// =====================================================================================================================
+const FD_SH_ACT = ['status', 'guard', 'lockdown', 'normal', 'panic', 'clear', 'revoke_all', 'revoke_sub', 'freeze', 'unfreeze', 'block_ip', 'unblock_ip', 'migration'];
+const FD_SH_HARD = ['lockdown', 'panic', 'revoke_all', 'clear'];   // these need an explicit confirm from the screen (press and hold)
+async function fdShieldCall(app, body) {
+  try {
+    const r = await fetch(app.base + '/api/qv/emergency', { method: 'POST', headers: { authorization: 'Bearer ' + app.key, 'content-type': 'application/json' }, body: JSON.stringify(body), redirect: 'manual', signal: AbortSignal.timeout(9000) });
+    const j = await r.json().catch(() => null);
+    if (r.ok && j && j.ok) return { ok: true, data: j };
+    return { ok: false, why: r.status === 403 ? 'key' : r.status === 404 ? 'old' : r.status === 503 ? 'config' : 'error', msg: (j && j.error) || '' };
+  } catch { return { ok: false, why: 'network', msg: '' }; }
+}
+const FD_SH_WHY = { key: 'ClasSphera rejected the key. Make sure ClasSphera has EMERGENCY_KEY (or QVMPXT_SYNC_KEY) equal to FOUNDER_SYNC_KEY_CLASSPHERA here.', old: 'ClasSphera has no Emergency Shield yet. Deploy the new ClasSphera _worker.js.', config: 'ClasSphera has no emergency key. Set EMERGENCY_KEY or QVMPXT_SYNC_KEY (32+ characters) there.', network: 'ClasSphera could not be reached.', error: 'ClasSphera did not accept the request.', nokey: 'FOUNDER_SYNC_KEY_CLASSPHERA is not set here (32+ characters), or the project has no address.' };
+async function fdShield(env, req, key, b, url) {
+  if (key !== 'GET /shield' && key !== 'POST /shield') return null;
+  const get = key === 'GET /shield', pid = fdStr(get ? url.searchParams.get('project') : b.project, 60) || 'classphera';
+  const pr = await fdOne(env, 'SELECT * FROM founder_projects WHERE id=?', pid); if (!pr) return fail(404, 'Project not found');
+  const app = fdApp(env, pr);
+  if (get) {
+    const orgs = await fdAll(env, "SELECT external_id,name,status FROM founder_orgs WHERE project=? AND external_id!='' AND external_id NOT LIKE '%#%' AND status!='kicked' ORDER BY name LIMIT 500", pid);
+    const hist = await fdAll(env, "SELECT at,action,target,detail,ip FROM founder_audit WHERE action LIKE 'shield.%' AND project=? ORDER BY seq DESC LIMIT 30", pid);
+    const projects = (await fdAll(env, 'SELECT id,name FROM founder_projects ORDER BY builtin DESC,created')).filter((x) => fdApp(env, x) || x.id === pid).map((x) => ({ id: x.id, name: x.name }));
+    let live = null, why = '', msg = '';
+    if (!app) why = 'nokey'; else { const r = await fdShieldCall(app, { action: 'status' }); if (r.ok) live = r.data; else { why = r.why; msg = r.msg; } }
+    return json({ asOf: Date.now(), project: { id: pr.id, name: pr.name }, projects, live, why, whyText: why ? (FD_SH_WHY[why] || '') + (msg && why !== 'config' && why !== 'key' ? ' (' + msg + ')' : '') : '', orgs, history: hist });
+  }
+  const act = fdStr(b.action, 20); if (!FD_SH_ACT.includes(act) || act === 'status') return fail(400, 'Unknown action');
+  if (FD_SH_HARD.includes(act) && b.confirm !== true) return fail(400, 'Confirmation required');
+  const sub = fdStr(b.sub, 40).toLowerCase(), ip = fdStr(b.ip, 45), reason = fdStr(b.reason, 200), mins = Math.max(0, Math.min(43200, Math.round(Number(b.minutes) || 0)));
+  const body = { action: act, reason: reason ? reason + ' (from the Control Room)' : 'from the Control Room' };
+  if (['revoke_sub', 'freeze', 'unfreeze'].includes(act)) { if (!/^[a-z0-9-]{2,40}$/.test(sub)) return fail(400, 'Choose an institution'); body.sub = sub; }
+  if (['block_ip', 'unblock_ip'].includes(act)) { if (!fdIpOk(ip)) return fail(400, 'Enter a valid IP address'); body.ip = ip; }
+  if (['guard', 'lockdown', 'panic', 'freeze', 'block_ip'].includes(act)) body.minutes = mins || (act === 'block_ip' ? 1440 : 0);
+  if (act === 'migration') body.on = b.on === true;
+  const target = sub || ip || pr.name, detail = [mins && body.minutes ? mins + ' min' : '', act === 'migration' ? (body.on ? 'allowed' : 'closed') : '', reason].filter(Boolean).join(' · ');
+  if (!app) { await fdAudit(env, req, 'shield.failed', act + ' · ' + target, FD_SH_WHY.nokey, pid); return fail(503, FD_SH_WHY.nokey); }
+  const r = await fdShieldCall(app, body);
+  if (!r.ok) {
+    await fdAudit(env, req, 'shield.failed', act + ' · ' + target, (FD_SH_WHY[r.why] || '') + (r.msg ? ' ' + r.msg : ''), pid);
+    return fail(502, (FD_SH_WHY[r.why] || 'ClasSphera did not accept the request.') + (['guard', 'lockdown', 'panic'].includes(act) ? ' Fallback: in the Cloudflare dashboard set the ClasSphera variable EMERGENCY_MODE to ' + (act === 'guard' ? 'guard' : 'lockdown') + '.' : ''), { why: r.why });
+  }
+  await fdAudit(env, req, 'shield.' + act, target, detail, pid);
+  return json({ ok: true, live: r.data });
 }
 
 // =====================================================================================================================
