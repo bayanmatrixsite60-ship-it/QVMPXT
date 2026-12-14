@@ -1857,6 +1857,144 @@ async function api(req, env, ctx, url) {
   if (p === '/api/runs' && m === 'GET') {
     const u = await needUser(); return json(await all(env, 'SELECT id,agent,input,output,tokens,gateway,ms,at FROM runs WHERE owner=? ORDER BY at DESC LIMIT ?', u.ws, intParam(q.get('limit'), 50, 1, 200)));
   }
+  // ----- Morning Team inbound webhooks (public: Shopify and Facebook cannot send a Bearer token) -----
+  if ((mm = p.match(/^\/api\/team\/in\/(shopify|facebook)\/([a-f0-9]{32})$/))) {
+    await ensureTeam(env);
+    const hk = await one(env, 'SELECT * FROM team_hooks WHERE token=?', mm[2]); if (!hk) return fail(404, 'Unknown link');
+    if (limited(req, 'tin', 600, 60000, mm[2])) return fail(429, 'Too many requests');
+    if (mm[1] === 'facebook' && m === 'GET') return q.get('hub.mode') === 'subscribe' && q.get('hub.verify_token') === mm[2] ? new Response(String(q.get('hub.challenge') || ''), { status: 200, headers: { 'content-type': 'text/plain' } }) : fail(403, 'Verify token mismatch');
+    if (m !== 'POST') return fail(405, 'POST only');
+    const raw = await req.text(); if (raw.length > 1e6) return fail(413, 'Payload too large');
+    if (mm[1] === 'shopify' ? hk.shopify_secret && !teamEq(await teamSig(hk.shopify_secret, raw, 'b64'), req.headers.get('x-shopify-hmac-sha256') || '') : hk.fb_secret && !teamEq('sha256=' + await teamSig(hk.fb_secret, raw, 'hex'), req.headers.get('x-hub-signature-256') || '')) return fail(401, 'Bad signature');
+    let j; try { j = JSON.parse(raw); } catch { return fail(400, 'Invalid JSON'); }
+    const rows = mm[1] === 'shopify' ? teamShopify(j, req.headers.get('x-shopify-topic') || '', req.headers.get('x-shopify-webhook-id') || rid()) : teamFacebook(j), now = Date.now();
+    for (const r of rows) await run(env, 'INSERT OR REPLACE INTO team_feed(id,owner,kind,body,at,ref) VALUES(?,?,?,?,?,?)', mm[2].slice(0, 8) + '-' + r.id, hk.owner, r.kind, r.body.slice(0, 2000), now, r.ref ? JSON.stringify(r.ref) : '');
+    if (rows.length) await run(env, 'DELETE FROM team_feed WHERE owner=? AND (at<? OR id NOT IN (SELECT id FROM team_feed WHERE owner=? ORDER BY at DESC LIMIT 300))', hk.owner, now - 7 * 864e5, hk.owner);
+    return json({ ok: true, stored: rows.length }); // ignored topics also return 200 so Shopify never disables the webhook
+  }
+  // ----- Morning Team: knowledge files, data feed, scheduled agent pack, approval inbox -----
+  if (p === '/api/team' || p.startsWith('/api/team/')) {
+    const u = await needUser(); await ensureTeam(env);
+    if (p === '/api/team' && m === 'GET') {
+      const ov = Object.fromEntries((await all(env, 'SELECT agent,prompt,src FROM team_prompts WHERE owner=?', u.ws)).map((r) => [r.agent, r])), cfg = await teamCfg(env, u.ws), feed = await all(env, 'SELECT kind,COUNT(*) n FROM team_feed WHERE owner=? AND at>? GROUP BY kind', u.ws, Date.now() - 36 * 36e5), hook = await one(env, 'SELECT url FROM hooks WHERE owner=?', u.ws);
+      return json({
+        cfg: { enabled: cfg.enabled | 0, hour: cfg.hour | 0, tz: cfg.tz | 0, agents: teamOn(cfg).map((a) => a[0]), last_at: cfg.last_at | 0, last_day: cfg.last_day || '', last_note: cfg.last_note || '' },
+        pack: TEAM_PACK.map((a) => ({ id: a[0], name: a[1], mod: a[2], need: a[3], base: a[4], prompt: ov[a[0]] ? ov[a[0]].prompt : a[4], custom: !!ov[a[0]], src: ov[a[0]] ? ov[a[0]].src || '' : '' })), rules: TEAM_RULES,
+        know: await all(env, 'SELECT name,body,at FROM team_know WHERE owner=? ORDER BY name', u.ws),
+        inbox: (await all(env, 'SELECT id,batch,agent,title,body,status,at,meta FROM team_inbox WHERE owner=? ORDER BY at DESC LIMIT 60', u.ws)).map(({ meta, ...r }) => { const mt = parse(meta, null); return mt && Array.isArray(mt.replies) && mt.replies.length ? { ...r, replies: mt.replies.map((x) => ({ k: x.k, who: x.who, text: x.text, state: x.state, err: x.err || '', can: !!x.ref })) } : r; }),
+        feed: Object.fromEntries(feed.map((r) => [r.kind, r.n])),
+        notify: { telegram: !!(env.OWNER_EMAIL && u.ws === String(env.OWNER_EMAIL).trim().toLowerCase() && env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID), fbPost: !!(await one(env, "SELECT 1 x FROM team_hooks WHERE owner=? AND fb_token!=''", u.ws)), webhook: !!hook },
+        ai: !!env.ANTHROPIC_API_KEY, role: u.role,
+        inbound: u.role === 'Admin' ? await teamInbound(env, u.ws, baseOf(env, url)) : null,
+      });
+    }
+    if (p === '/api/team/config' && m === 'POST') {
+      await admin(u); const b = await readBody(5000);
+      const hour = intParam(b.hour, 6, 0, 23), tz = intParam(b.tz, 360, -720, 840), ag = (Array.isArray(b.agents) ? b.agents : []).filter((x) => TEAM_PACK.some((a) => a[0] === x));
+      if (!ag.length) return fail(400, 'Pick at least one agent');
+      await run(env, 'INSERT OR IGNORE INTO team_cfg(owner) VALUES(?)', u.ws);
+      await run(env, 'UPDATE team_cfg SET enabled=?,hour=?,tz=?,agents=? WHERE owner=?', b.enabled ? 1 : 0, hour, tz, JSON.stringify(ag.length === TEAM_PACK.length ? [] : ag), u.ws);
+      await audit(env, u.ws, u.email, 'team.config', b.enabled ? 'on' : 'off');
+      return json({ ok: true });
+    }
+    if (p === '/api/team/prompt' && m === 'POST') {
+      await write(u); const b = await readBody(4000), id = String(b.id || ''), pr = String(b.prompt || '').trim().slice(0, 1200);
+      if (!TEAM_PACK.some((a) => a[0] === id)) return fail(400, 'Unknown team agent');
+      if (!pr) await run(env, 'DELETE FROM team_prompts WHERE owner=? AND agent=?', u.ws, id);
+      else { if (pr.length < 20) return fail(400, 'Write at least a sentence of instructions'); await run(env, 'INSERT OR REPLACE INTO team_prompts(owner,agent,prompt,src,at) VALUES(?,?,?,?,?)', u.ws, id, pr, b.src === 'pack' ? 'pack' : '', Date.now()); }
+      await audit(env, u.ws, u.email, 'team.prompt', id);
+      return json({ ok: true });
+    }
+    // try one agent on sample input: nothing is saved to the inbox and nothing is sent anywhere; it uses one managed run
+    if (p === '/api/team/test' && m === 'POST') {
+      await roll(env, u); await write(u); needVerified(u);
+      if (limited(req, 'ttest', 20, 600000, u.email)) return fail(429, 'Too many tests. Wait a few minutes.');
+      const b = await readBody(10000), a = TEAM_PACK.find((x) => x[0] === String(b.id || '')), input = String(b.input || '').trim().slice(0, 6000);
+      if (!a) return fail(400, 'Unknown team agent'); if (!input) return fail(400, 'Input is required');
+      const why = await teamQuota(env, u); if (why) return fail(429, why);
+      const t0 = Date.now(), text = await teamExec(env, u, a, input);
+      return json({ output: text, ms: Date.now() - t0 });
+    }
+    // sell the whole pack: the buyer gets the seller's current prompts and the NAMES of the knowledge files (never the seller's own facts)
+    if (p === '/api/team/pack/list' && m === 'POST') {
+      await write(u); needVerified(u); const b = await readBody(4000), buy = clamp(+b.buy || 0, 0, 1e5);
+      if (!(buy > 0)) return fail(400, 'Set a price in USD');
+      if ((await one(env, 'SELECT COUNT(*) n FROM market WHERE email=?', u.email)).n >= 20) return fail(409, 'You can list up to 20 agents');
+      const ov = await all(env, 'SELECT agent,prompt,src FROM team_prompts WHERE owner=?', u.ws);
+      if (ov.some((r) => r.src === 'pack')) return fail(409, 'Read the prompts you imported and mark them as reviewed before you sell the pack');
+      const pm = Object.fromEntries(ov.map((r) => [r.agent, r.prompt])), names = (await all(env, 'SELECT name FROM team_know WHERE owner=? ORDER BY name LIMIT 24', u.ws)).map((r) => r.name);
+      const pack = { agents: TEAM_PACK.map((a) => ({ id: a[0], prompt: pm[a[0]] || a[4] })), know: (names.length ? names : ['brand voice', 'products and prices', 'offers', 'suppliers', 'policies and delivery']).map((n) => ({ name: n })) };
+      const note = String(b.note || '').trim().slice(0, 400), id = rid(6);
+      const task = `Morning Team pack: 6 AI agents (${TEAM_PACK.map((a) => a[1]).join(', ')}) that read your knowledge files and your comments, stock and sales data every morning, draft the work and wait for your approval. After the payment is confirmed it is installed on your Team page with ready prompts and ${pack.know.length} empty knowledge files for you to fill.${note ? ' ' + note : ''}`.slice(0, 2000);
+      await run(env, 'INSERT INTO market(id,by,email,name,task,tools,buy,rent,sales,created) VALUES(?,?,?,?,?,?,?,?,0,?)', id, u.name, u.email, 'Morning Team pack (6 agents)', task, '[]', buy, 0, Date.now());
+      await run(env, 'INSERT INTO team_packs(item,pack,at) VALUES(?,?,?)', id, JSON.stringify(pack), Date.now());
+      await audit(env, u.ws, u.email, 'market.list', id);
+      return json({ id });
+    }
+    if (p === '/api/team/inbound' && m === 'POST') {
+      await admin(u); const b = await readBody(3000), cur = await one(env, 'SELECT * FROM team_hooks WHERE owner=?', u.ws), sec = (v) => String(v || '').trim().slice(0, 200);
+      if (!cur || b.action === 'rotate') await run(env, 'INSERT OR REPLACE INTO team_hooks(owner,token,shopify_secret,fb_secret,at) VALUES(?,?,?,?,?)', u.ws, rid(16), cur ? cur.shopify_secret : '', cur ? cur.fb_secret : '', Date.now());
+      if (b.action === 'secrets') await run(env, "UPDATE team_hooks SET shopify_secret=COALESCE(NULLIF(?,''),shopify_secret),fb_secret=COALESCE(NULLIF(?,''),fb_secret),fb_token=COALESCE(NULLIF(?,''),fb_token) WHERE owner=?", sec(b.shopify_secret), sec(b.fb_secret), String(b.fb_token || '').trim().slice(0, 700), u.ws);
+      if (b.action === 'fbclear') await run(env, "UPDATE team_hooks SET fb_token='' WHERE owner=?", u.ws);
+      if (b.action === 'fbcheck') { // asks Facebook which Page the saved token belongs to; nothing is posted
+        const t = ((await one(env, 'SELECT fb_token FROM team_hooks WHERE owner=?', u.ws)) || {}).fb_token; if (!t) return fail(400, 'Save a Page token first');
+        const r = await fetch(`https://graph.facebook.com/${teamFbV(env)}/me?fields=id,name&access_token=${encodeURIComponent(t)}`, { signal: AbortSignal.timeout(10000) }).catch(() => null), j = r ? await r.json().catch(() => ({})) : {};
+        if (!r || !r.ok || j.error) return fail(400, teamFbErr(j.error, r ? '' : 'Facebook did not answer. Try again.'));
+        return json({ ok: true, name: String(j.name || '').slice(0, 80) });
+      }
+      await audit(env, u.ws, u.email, 'team.inbound', String(b.action || 'create').slice(0, 20));
+      return json({ ok: true });
+    }
+    if (p === '/api/team/know' && m === 'POST') {
+      await write(u); const b = await readBody(12000), name = String(b.name || '').replace(/[\r\n<>]/g, ' ').trim().slice(0, 40), body = String(b.body || '').trim().slice(0, 4000);
+      if (!name || !body) return fail(400, 'Name and text are required');
+      const have = await one(env, 'SELECT 1 x FROM team_know WHERE owner=? AND name=?', u.ws, name);
+      if (!have && (await one(env, 'SELECT COUNT(*) n FROM team_know WHERE owner=?', u.ws)).n >= 24) return fail(409, 'You can keep up to 24 knowledge files');
+      await run(env, 'INSERT OR REPLACE INTO team_know(owner,name,body,at) VALUES(?,?,?,?)', u.ws, name, body, Date.now());
+      return json({ ok: true });
+    }
+    if (p === '/api/team/know' && m === 'DELETE') { await write(u); await run(env, 'DELETE FROM team_know WHERE owner=? AND name=?', u.ws, String(q.get('name') || '')); return json({ deleted: true }); }
+    // data in: from the page, or from Shopify / Zapier / n8n with a qvm_live_ API key
+    if (p === '/api/team/feed' && m === 'POST') {
+      await write(u); if (limited(req, 'tfeed', 60, 60000, u.email)) return fail(429, 'Too many requests');
+      const b = await readBody(20000), kind = String(b.kind || ''), text = String(b.text || '').trim().slice(0, 8000);
+      if (!['comments', 'stock', 'sales'].includes(kind) || !text) return fail(400, 'kind must be comments, stock or sales, and text is required');
+      await run(env, 'INSERT INTO team_feed(id,owner,kind,body,at) VALUES(?,?,?,?,?)', rid(), u.ws, kind, text, Date.now());
+      await run(env, 'DELETE FROM team_feed WHERE owner=? AND (at<? OR id NOT IN (SELECT id FROM team_feed WHERE owner=? ORDER BY at DESC LIMIT 300))', u.ws, Date.now() - 7 * 864e5, u.ws);
+      return json({ ok: true });
+    }
+    if (p === '/api/team/step' && m === 'POST') {
+      await roll(env, u); await write(u); needVerified(u);
+      if (limited(req, 'tstep', 40, 600000, u.email)) return fail(429, 'Too many runs. Wait a few minutes.');
+      const b = await readBody(2000), batch = String(b.batch || ''); if (!/^[a-f0-9]{8}$/.test(batch)) return fail(400, 'Invalid batch');
+      return json(await teamStep(env, u, String(b.id || ''), batch));
+    }
+    if (p === '/api/team/finish' && m === 'POST') {
+      await write(u); const b = await readBody(3000), batch = String(b.batch || ''); if (!/^[a-f0-9]{8}$/.test(batch)) return fail(400, 'Invalid batch');
+      await teamFinish(env, u, batch, String(b.notes || '').slice(0, 300), '');
+      return json({ ok: true });
+    }
+    if ((mm = p.match(/^\/api\/team\/inbox\/([\w-]{3,20})\/(approve|reject)$/)) && m === 'POST') {
+      await write(u); const row = await one(env, 'SELECT * FROM team_inbox WHERE id=? AND owner=?', mm[1], u.ws); if (!row) return fail(404, 'Draft not found');
+      if (row.status !== 'pending') return fail(409, 'Already ' + row.status);
+      const b = await readBody(30000), ok = mm[2] === 'approve', meta = parse(row.meta, null);
+      if (ok && meta && Array.isArray(meta.replies) && meta.replies.length) {
+        // replies to Facebook comments and Messenger messages: the ticked ones are posted to the Page, the rest stay as text
+        const tok = ((await one(env, 'SELECT fb_token FROM team_hooks WHERE owner=?', u.ws)) || {}).fb_token, res = await teamPostReplies(env, tok, meta, Array.isArray(b.replies) ? b.replies : []);
+        const text = meta.replies.map((r) => `[${r.k}] ${r.text}`).join('\n\n').slice(0, 8000);
+        await run(env, 'UPDATE team_inbox SET status=?,body=?,meta=?,decided=? WHERE id=?', res.failed ? 'pending' : 'approved', text, JSON.stringify(meta), res.failed ? 0 : Date.now(), row.id);
+        await audit(env, u.ws, u.email, 'team.approve', row.agent + ' posted=' + res.posted);
+        const sent = res.failed ? false : await teamNotify(env, u, 'team.approved', { agent: row.agent, title: row.title, message: text.slice(0, 3500), posted: res.posted }, `✅ Approved · ${row.title} · ${res.posted} reply(ies) posted to Facebook${tok ? '' : ' (Page token not saved: copy them by hand)'}\n\n${text.slice(0, 3300)}`);
+        return json({ id: row.id, status: res.failed ? 'pending' : 'approved', posted: res.posted, failed: res.failed, firstError: res.firstError, sent });
+      }
+      const text = String(b.text || row.body).slice(0, 8000);
+      await run(env, 'UPDATE team_inbox SET status=?,body=?,decided=? WHERE id=?', ok ? 'approved' : 'rejected', text, Date.now(), row.id);
+      await audit(env, u.ws, u.email, 'team.' + mm[2], row.agent);
+      const sent = ok ? await teamNotify(env, u, 'team.approved', { agent: row.agent, title: row.title, message: text.slice(0, 3500) }, `✅ Approved · ${row.title}\n\n${text.slice(0, 3500)}`) : false;
+      return json({ id: row.id, status: ok ? 'approved' : 'rejected', sent });
+    }
+    return fail(404, 'Not found');
+  }
   if (p === '/api/history' && m === 'GET') {
     const u = await needUser(), ty = q.get('type');
     return json((await all(env, 'SELECT id,type,title,summary,detail,at FROM history WHERE owner=? ' + (HISTORY_TYPES.includes(ty) ? 'AND type=? ' : '') + 'ORDER BY at DESC LIMIT ?', u.ws, ...(HISTORY_TYPES.includes(ty) ? [ty] : []), intParam(q.get('limit'), 100, 1, 300))).map((r) => ({ ...r, detail: parse(r.detail, {}) })));
@@ -2070,7 +2208,9 @@ async function api(req, env, ctx, url) {
     if (mm[2] === 'reject') { await run(env, "UPDATE orders SET status='rejected' WHERE id=?", o.id); await audit(env, u.ws, u.email, 'market.order.reject', o.id); return json({ id: o.id, status: 'rejected' }); }
     const it = await one(env, 'SELECT * FROM market WHERE id=?', o.item); if (!it) return fail(410, 'The listing no longer exists');
     const t = await one(env, 'SELECT owner FROM teams WHERE email=? AND accepted=1', o.buyer), ws = t ? t.owner : o.buyer, rentUntil = o.mode === 'rent' ? Date.now() + 31 * 864e5 : 0;
-    await run(env, 'INSERT INTO ws_docs(owner,kind,id,data,by,at,del) VALUES(?,?,?,?,?,?,0) ON CONFLICT(owner,kind,id) DO UPDATE SET data=excluded.data,by=excluded.by,at=excluded.at,del=0', ws, 'agent', 'mk-' + o.id, JSON.stringify({ name: it.name, task: it.task, rentUntil }), 'marketplace', Date.now());
+    const pk = await teamPackOf(env, it.id);
+    if (pk) await teamInstallPack(env, ws, pk);
+    else await run(env, 'INSERT INTO ws_docs(owner,kind,id,data,by,at,del) VALUES(?,?,?,?,?,?,0) ON CONFLICT(owner,kind,id) DO UPDATE SET data=excluded.data,by=excluded.by,at=excluded.at,del=0', ws, 'agent', 'mk-' + o.id, JSON.stringify({ name: it.name, task: it.task, rentUntil }), 'marketplace', Date.now());
     await run(env, "UPDATE orders SET status='approved',settled=1 WHERE id=?", o.id); await run(env, 'UPDATE market SET sales=sales+1 WHERE id=?', it.id);
     await audit(env, ws, u.email, 'market.order.settle', o.id); await audit(env, u.ws, u.email, 'market.order.settle', o.id);
     return json({ id: o.id, status: 'approved', delivered: true });
@@ -3847,10 +3987,220 @@ function fdInboxRoute(url) {
 
 // ================================================= end of FOUNDER MODE =================================================
 
+// ================================================= MORNING TEAM =================================================
+// A pack of small agents that run every morning from knowledge files and a data feed, draft work, and wait for a human "Approve".
+// Tables are created here (CREATE IF NOT EXISTS), so no other part of the schema is touched.
+const TEAM_RULES = 'Reply in the same language as the knowledge files (Bangla if they are Bangla). Never invent facts, prices, stock or numbers: use only the knowledge files and the data given. You only draft; a human approves everything before it is sent. Keep it short and practical.';
+const TEAM_PACK = [
+  ['comment-reader', 'Comment Reader', 'Research & Content', 'comments', 'Read the customer comments and questions below. List the 5 most common questions or objections, the 3 strongest buying signals, and one content idea for each common question. Short bullet points.'],
+  ['content-writer', 'Content Writer', 'Research & Content', '', "Using the questions and ideas below, write today's ready-to-post Facebook post (hook, 3 short lines, call to action) and a 30-second vertical video script. Match the brand voice and offers in the knowledge files."],
+  ['support-replier', 'Comment & DM Replier', 'Support & Ads', 'comments', 'Draft one reply for each comment or message below (at most 12). Friendly, short, in the customer\'s own language. Use only prices, offers and policies from the knowledge files. If you are not sure, write "ASK OWNER: <why>". Every item starts with a tag like [C1]. For each item write its tag on its own line, then the reply. Format: [C1] reply text'],
+  ['stock-checker', 'Stock Checker', 'Inventory', 'stock', 'From the stock data below list items that will run out within 7 days, how many to reorder, and a ready-to-send message to the supplier named in the knowledge files. Use only the numbers given.'],
+  ['daily-close', 'Daily Close', 'Finance', 'sales', 'From the orders and sales data below write the day close: total sales, number of orders, best and worst items, and anything that looks wrong (refunds, very low margin, duplicate orders). Use only the numbers given.'],
+  ['morning-page', 'Morning Page', 'Brief', '', 'Write the owner\'s morning page: 5 short lines about what matters today, then a list called "Needs your approval" with one line per drafted item. If a data feed was empty, say which feed to connect. Simple and clear.'],
+];
+// ---------- Morning Team inbound: Shopify and Facebook webhooks (public links protected by a private token and, when saved, the signature) ----------
+const teamEq = (a, b) => { a = String(a); b = String(b); if (a.length !== b.length) return false; let r = 0; for (let i = 0; i < a.length; i++) r |= a.charCodeAt(i) ^ b.charCodeAt(i); return r === 0; };
+async function teamSig(secret, body, enc) {
+  const k = await crypto.subtle.importKey('raw', new TextEncoder().encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), s = new Uint8Array(await crypto.subtle.sign('HMAC', k, new TextEncoder().encode(body)));
+  return enc === 'b64' ? btoa(String.fromCharCode(...s)) : [...s].map((x) => x.toString(16).padStart(2, '0')).join('');
+}
+function teamShopify(j, topic, wid) {
+  const cur = j.currency || j.presentment_currency || '', id = j.id || wid;
+  if (topic === 'orders/create' || topic === 'orders/cancelled') {
+    const items = (j.line_items || []).slice(0, 12).map((i) => `${String(i.title || '').slice(0, 60)}${i.variant_title ? ' (' + String(i.variant_title).slice(0, 30) + ')' : ''} x${i.quantity | 0}`).join(', ');
+    return [{ id: `o-${id}-${topic === 'orders/cancelled' ? 'x' : 'c'}`, kind: 'sales', body: `[Shopify] ${topic === 'orders/cancelled' ? 'CANCELLED order ' : 'Order '}${j.name || id} · ${items || 'no items'} · total ${j.total_price || '?'} ${cur} · ${j.financial_status || ''}${j.shipping_address && j.shipping_address.city ? ' · ' + String(j.shipping_address.city).slice(0, 40) : ''}` }];
+  }
+  if (topic === 'refunds/create') {
+    const amt = (j.transactions || []).reduce((s, t) => s + (+t.amount || 0), 0);
+    return [{ id: `r-${id}`, kind: 'sales', body: `[Shopify] REFUND on order ${j.order_id || '?'} · ${amt ? amt.toFixed(2) : '?'} ${cur}${j.note ? ' · ' + String(j.note).slice(0, 80) : ''}` }];
+  }
+  if (topic === 'products/create' || topic === 'products/update') {
+    const v = (j.variants || []).slice(0, 30).map((x) => `${x.title && x.title !== 'Default Title' ? x.title + ': ' : ''}${x.inventory_quantity == null ? '?' : x.inventory_quantity}`).join(', ');
+    return [{ id: `p-${id}`, kind: 'stock', body: `[Shopify] Stock · ${String(j.title || '').slice(0, 80)} · in stock: ${v}` }];
+  }
+  return [];
+}
+function teamFacebook(j) {
+  const out = [];
+  for (const e of j.entry || []) {
+    for (const c of e.changes || []) { const v = c.value || {}; if (c.field === 'feed' && v.item === 'comment' && v.verb === 'add' && v.message && !(v.from && v.from.id === e.id)) out.push({ id: 'c-' + (v.comment_id || rid()), kind: 'comments', body: `[Facebook comment] ${String((v.from && v.from.name) || 'Customer').slice(0, 40)}: ${String(v.message).slice(0, 600)}`, ref: v.comment_id ? { t: 'c', id: String(v.comment_id) } : null }); }
+    for (const x of e.messaging || []) { const mg = x.message; if (mg && mg.text && !mg.is_echo) out.push({ id: 'm-' + (mg.mid || rid()), kind: 'comments', body: `[Messenger] ${String(mg.text).slice(0, 600)}`, ref: x.sender && x.sender.id ? { t: 'm', id: String(x.sender.id) } : null }); }
+  }
+  return out;
+}
+
+async function teamInbound(env, owner, base) {
+  const h = await one(env, 'SELECT token,shopify_secret,fb_secret,fb_token FROM team_hooks WHERE owner=?', owner); if (!h) return { token: '' };
+  const last = async (w) => ((await one(env, `SELECT MAX(at) t FROM team_feed WHERE owner=? AND ${w}`, owner)) || {}).t || 0;
+  return { token: h.token, base, shopify: !!h.shopify_secret, facebook: !!h.fb_secret, post: !!h.fb_token, last: { shopify: await last("body LIKE '[Shopify]%'"), facebook: await last("(body LIKE '[Facebook%' OR body LIKE '[Messenger]%')") } };
+}
+// ---------- Facebook: post the replies the owner approved (Graph API; Page access token saved by the owner) ----------
+const teamFbV = (env) => String(env.FB_GRAPH_VERSION || 'v25.0').replace(/[^v0-9.]/g, '').slice(0, 8) || 'v25.0';
+function teamFbErr(e, net) {
+  if (net) return net; e = e || {};
+  const c = e.code | 0, sub = e.error_subcode | 0, msg = String(e.message || 'Facebook refused the request');
+  if (c === 190) return 'The Page token is invalid or expired. Create a new one and save it.';
+  if (sub === 2018278 || /outside.*window|24.?hour/i.test(msg)) return 'This person wrote more than 24 hours ago, so Messenger does not allow a reply any more.';
+  if (c === 10 || c === 200 || c === 299 || /permission/i.test(msg)) return 'The token is missing a permission (pages_manage_engagement for comments, pages_messaging for Messenger).';
+  if (c === 100 && /does not exist|cannot be loaded|unsupported/i.test(msg)) return 'The comment was deleted or cannot be replied to.';
+  if (c === 4 || c === 17 || c === 32 || c === 613) return 'Facebook is limiting requests right now. Try again in a few minutes.';
+  return msg.slice(0, 160);
+}
+async function teamFbCall(env, tok, path, body) {
+  try {
+    const r = await fetch(`https://graph.facebook.com/${teamFbV(env)}/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, access_token: tok }), signal: AbortSignal.timeout(10000) });
+    const j = await r.json().catch(() => ({}));
+    return r.ok && !j.error ? { ok: true } : { ok: false, err: teamFbErr(j.error) };
+  } catch { return { ok: false, err: teamFbErr(null, 'Facebook did not answer. Try again.') }; }
+}
+const teamFbSend = (env, tok, ref, text) => ref.t === 'm' ? teamFbCall(env, tok, 'me/messages', { recipient: { id: ref.id }, messaging_type: 'RESPONSE', message: { text: text.slice(0, 1900) } }) : teamFbCall(env, tok, encodeURIComponent(ref.id) + '/comments', { message: text });
+// the Replier answers "[C1] text [C2] text ..."; each answer is paired with the comment or message it belongs to
+function teamReplies(text, items) {
+  const parts = String(text).split(/^\s*\[(C\d{1,2})\]\s*/m), out = [];
+  for (let i = 1; i < parts.length; i += 2) { const it = items.find((x) => x.k === parts[i]), t = String(parts[i + 1] || '').trim().slice(0, 1900); if (it && t && !out.some((o) => o.k === it.k)) out.push({ k: it.k, who: it.who, ref: it.ref, text: t, state: 'draft' }); }
+  return out;
+}
+// posts the ticked replies one by one; a reply that was posted is never posted twice
+async function teamPostReplies(env, tok, meta, edits) {
+  let posted = 0, failed = 0, firstError = '';
+  for (const r of meta.replies) {
+    const e = edits.find((x) => x && x.k === r.k); if (e && typeof e.text === 'string' && e.text.trim()) r.text = e.text.trim().slice(0, 1900);
+    if (r.state === 'posted') continue;
+    if (!tok || !e || !e.post) { r.state = 'skipped'; continue; }
+    if (!r.ref) { r.state = 'failed'; r.err = 'Pasted data has no Facebook ID, copy this reply by hand'; failed++; firstError = firstError || r.err; continue; }
+    const x = await teamFbSend(env, tok, r.ref, r.text);
+    if (x.ok) { r.state = 'posted'; delete r.err; posted++; } else { r.state = 'failed'; r.err = x.err; failed++; firstError = firstError || x.err; }
+  }
+  return { posted, failed, firstError };
+}
+// marketplace packs: the seller's prompts and knowledge-file NAMES are stored with the listing and installed on the buyer's Team page when the founder confirms the payment
+async function teamPackOf(env, item) { await ensureTeam(env); const r = await one(env, 'SELECT pack FROM team_packs WHERE item=?', item); return r ? parse(r.pack, null) : null; }
+async function teamInstallPack(env, ws, pack) {
+  await ensureTeam(env); const now = Date.now();
+  for (const a of (pack.agents || []).slice(0, 6)) if (a && TEAM_PACK.some((x) => x[0] === a.id) && typeof a.prompt === 'string' && a.prompt.trim().length >= 20) await run(env, 'INSERT OR REPLACE INTO team_prompts(owner,agent,prompt,src,at) VALUES(?,?,?,?,?)', ws, a.id, a.prompt.trim().slice(0, 1200), 'pack', now);
+  let n = (await one(env, 'SELECT COUNT(*) n FROM team_know WHERE owner=?', ws)).n;
+  for (const k of (pack.know || []).slice(0, 24)) { if (n >= 24) break; const nm = String((k && k.name) || '').replace(/[\r\n<>]/g, ' ').trim().slice(0, 40); if (!nm) continue; const r = await run(env, 'INSERT OR IGNORE INTO team_know(owner,name,body,at) VALUES(?,?,?,?)', ws, nm, `Write your ${nm} here.`, now); if (r.meta && r.meta.changes) n++; }
+}
+let TEAM_READY = null, LAST_TEAM = 0;
+function ensureTeam(env) {
+  if (!TEAM_READY) TEAM_READY = env.DB.batch([
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS team_know(owner TEXT,name TEXT,body TEXT,at INTEGER,PRIMARY KEY(owner,name))'),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS team_cfg(owner TEXT PRIMARY KEY,enabled INTEGER DEFAULT 0,hour INTEGER DEFAULT 6,tz INTEGER DEFAULT 360,agents TEXT DEFAULT '',last_day TEXT DEFAULT '',running INTEGER DEFAULT 0,last_at INTEGER DEFAULT 0,last_note TEXT DEFAULT '')"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS team_hooks(owner TEXT PRIMARY KEY,token TEXT,shopify_secret TEXT DEFAULT '',fb_secret TEXT DEFAULT '',at INTEGER)"),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS team_prompts(owner TEXT,agent TEXT,prompt TEXT,src TEXT DEFAULT '',at INTEGER,PRIMARY KEY(owner,agent))"),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS team_packs(item TEXT PRIMARY KEY,pack TEXT,at INTEGER)'),
+    env.DB.prepare('CREATE TABLE IF NOT EXISTS team_feed(id TEXT PRIMARY KEY,owner TEXT,kind TEXT,body TEXT,at INTEGER)'),
+    env.DB.prepare("CREATE TABLE IF NOT EXISTS team_inbox(id TEXT PRIMARY KEY,owner TEXT,batch TEXT,agent TEXT,title TEXT,body TEXT,status TEXT DEFAULT 'pending',at INTEGER,decided INTEGER DEFAULT 0)"),
+  ]).then(async () => { // columns added later: harmless when they already exist
+    for (const q of ["ALTER TABLE team_prompts ADD COLUMN src TEXT DEFAULT ''", "ALTER TABLE team_feed ADD COLUMN ref TEXT DEFAULT ''", "ALTER TABLE team_inbox ADD COLUMN meta TEXT DEFAULT ''", "ALTER TABLE team_hooks ADD COLUMN fb_token TEXT DEFAULT ''"]) { try { await env.DB.prepare(q).run(); } catch { /* already there */ } }
+  }).catch((e) => { TEAM_READY = null; throw e; });
+  return TEAM_READY;
+}
+async function teamCfg(env, owner) {
+  return (await one(env, 'SELECT * FROM team_cfg WHERE owner=?', owner)) || { owner, enabled: 0, hour: 6, tz: 360, agents: '', last_day: '', running: 0, last_at: 0, last_note: '' };
+}
+const teamOn = (c) => { const l = parse(c.agents, null); return Array.isArray(l) && l.length ? TEAM_PACK.filter((a) => l.includes(a[0])) : TEAM_PACK; };
+// brief and approved drafts go to the founder's Telegram (owner workspace only) and to the workspace webhook, if saved
+async function teamNotify(env, u, event, payload, text) {
+  let sent = false;
+  if (env.OWNER_EMAIL && u.ws === String(env.OWNER_EMAIL).trim().toLowerCase()) sent = !!(await tg(env, text));
+  const h = await one(env, 'SELECT url,secret FROM hooks WHERE owner=?', u.ws);
+  if (h) { const r = await fireHook(h, event, payload); if (r.status >= 200 && r.status < 300) sent = true; }
+  return sent;
+}
+// same limits as POST /api/agents/:id/run: monthly managed runs, per-day runs and spend per plan, platform daily budget
+async function teamQuota(env, u) {
+  await roll(env, u);
+  const plan = planOf(u), cap = capOf(u), bonus = u.bonus_runs | 0, day = new Date().toISOString().slice(0, 10), dl = DAILY[plan] || DAILY.free;
+  if ((u.used | 0) >= cap.runs + bonus) return `Monthly managed runs used up (${cap.runs + bonus})`;
+  const t = await one(env, "SELECT COUNT(*) n, COALESCE(SUM(cost),0) c FROM runs WHERE owner=? AND gateway='managed' AND at>=?", u.ws, Date.parse(day + 'T00:00:00Z'));
+  if (t.n >= dl.runs) return `Daily limit reached (${dl.runs} managed runs per day on your plan)`;
+  if (t.c >= dl.usd) return 'Daily AI spending limit reached for your plan';
+  if (env.QV_KV) { const sp = (+(await env.QV_KV.get('ai:spend:' + day)) || 0) / 1e6; if (sp >= (+env.DAILY_AI_BUDGET_USD || 50)) return 'AI capacity for today is used up'; }
+  return '';
+}
+// runs one pack agent with the owner's knowledge files and (if saved) edited prompt; does the run accounting. The caller checks the quota first.
+async function teamExec(env, u, a, input) {
+  const id = a[0], name = a[1], ov = await one(env, 'SELECT prompt FROM team_prompts WHERE owner=? AND agent=?', u.ws, id);
+  const know = await all(env, 'SELECT name,body FROM team_know WHERE owner=? ORDER BY name', u.ws);
+  const kb = know.map((k) => `### ${k.name}\n${k.body}`).join('\n\n').slice(0, 14000) || '(no knowledge files yet)';
+  const agent = { id: 'team-' + id, name: 'Team · ' + name, prompt: ((ov && ov.prompt) || a[4]) + '\n\n' + TEAM_RULES + '\n\nKnowledge files:\n' + kb, tools: [] };
+  const r = await runAgent(env, u, agent, input, null), cost = +(r.tokens / 1000 * RATE_PER_1K).toFixed(6), at = Date.now();
+  await run(env, 'INSERT INTO runs(id,owner,agent,input,output,steps,tokens,cost,gateway,ms,at) VALUES(?,?,?,?,?,?,?,?,?,?,?)', rid(), u.ws, agent.name, input.slice(0, 4000), r.text.slice(0, 20000), JSON.stringify(r.steps), r.tokens, cost, 'managed', r.ms, at);
+  await run(env, 'UPDATE users SET used=used+1,tokens=tokens+?,cost=cost+? WHERE email=?', r.tokens, cost, u.email); u.used = (u.used | 0) + 1;
+  if (env.QV_KV) { const k = 'ai:spend:' + new Date().toISOString().slice(0, 10), sp = +(await env.QV_KV.get(k)) || 0; await env.QV_KV.put(k, String(Math.round(sp + cost * 1e6)), { expirationTtl: 172800 }); }
+  return r.text;
+}
+// one agent of the pack. Idempotent per batch, so a resumed or repeated call never runs (or charges) the same agent twice.
+async function teamStep(env, u, id, batch) {
+  const a = TEAM_PACK.find((x) => x[0] === id); if (!a) throw httpErr(400, 'Unknown team agent');
+  const [, name, , need, prompt] = a;
+  if (await one(env, 'SELECT id FROM team_inbox WHERE owner=? AND batch=? AND agent=?', u.ws, batch, id)) return { id, name, status: 'done' };
+  const feed = await all(env, 'SELECT id,kind,body,ref FROM team_feed WHERE owner=? AND at>? ORDER BY at DESC LIMIT 80', u.ws, Date.now() - 36 * 36e5);
+  const got = await all(env, 'SELECT agent,body FROM team_inbox WHERE owner=? AND batch=?', u.ws, batch);
+  const by = (k) => feed.filter((x) => x.kind === k).map((x) => x.body).join('\n---\n').slice(0, 7000);
+  let input, items = null;
+  if (id === 'morning-page') {
+    input = `Today: ${new Date().toISOString().slice(0, 10)}\nDrafted by the other agents:\n` + (got.map((g) => `## ${g.agent}\n${String(g.body).slice(0, 1500)}`).join('\n\n') || '(nothing: no data was fed in the last 36 hours)') + `\n\nFeeds received in the last 36 hours: ${['comments', 'stock', 'sales'].map((k) => k + '=' + feed.filter((x) => x.kind === k).length).join(', ')}`;
+  } else if (id === 'support-replier') {
+    const cs = feed.filter((x) => x.kind === 'comments').slice(0, 12); if (!cs.length) return { id, name, status: 'skipped', note: 'no comments data in the last 36 hours' };
+    items = cs.map((x, i) => ({ k: 'C' + (i + 1), who: String(x.body).replace(/^\[[^\]]+\]\s*/, '').slice(0, 80), ref: parse(x.ref, null) }));
+    input = cs.map((x, i) => `[C${i + 1}] ${String(x.body).slice(0, 600)}`).join('\n');
+  } else if (id === 'content-writer') {
+    const g = got.find((x) => x.agent === 'comment-reader'); if (!g) return { id, name, status: 'skipped', note: 'needs the Comment Reader result' };
+    input = g.body;
+  } else {
+    input = need ? by(need) : ''; if (!input) return { id, name, status: 'skipped', note: `no ${need} data in the last 36 hours` };
+  }
+  const why = await teamQuota(env, u); if (why) return { id, name, status: 'stopped', note: why };
+  try {
+    const text = await teamExec(env, u, a, input);
+    const rp = items ? teamReplies(text, items) : [];
+    await run(env, 'INSERT INTO team_inbox(id,owner,batch,agent,title,body,status,at,meta) VALUES(?,?,?,?,?,?,?,?,?)', rid(), u.ws, batch, id, name, String(text).slice(0, 8000), id === 'morning-page' ? 'info' : 'pending', Date.now(), rp.length ? JSON.stringify({ replies: rp }) : '');
+    return { id, name, status: 'done' };
+  } catch (e) { return { id, name, status: 'failed', note: String(e.message || 'error').slice(0, 100) }; }
+}
+async function teamFinish(env, u, batch, notes, day) {
+  await run(env, 'INSERT OR IGNORE INTO team_cfg(owner) VALUES(?)', u.ws);
+  await run(env, `UPDATE team_cfg SET running=0,last_at=?,last_note=?,last_day=CASE WHEN ?!='' THEN ? ELSE last_day END WHERE owner=?`, Date.now(), notes, day, day, u.ws);
+  const brief = await one(env, "SELECT body FROM team_inbox WHERE owner=? AND batch=? AND agent='morning-page'", u.ws, batch);
+  const n = (await one(env, "SELECT COUNT(*) n FROM team_inbox WHERE owner=? AND batch=? AND status='pending'", u.ws, batch)).n;
+  if (brief) await teamNotify(env, u, 'team.brief', { message: String(brief.body).slice(0, 3500), pending: n }, `☀️ Morning Team · ${n} draft(s) wait for your approval\n\n${String(brief.body).slice(0, 3400)}`);
+  await run(env, 'DELETE FROM team_inbox WHERE owner=? AND id NOT IN (SELECT id FROM team_inbox WHERE owner=? ORDER BY at DESC LIMIT 120)', u.ws, u.ws);
+}
+async function teamRun(env, u, batch, day) {
+  const notes = [];
+  try {
+    const cfg = await teamCfg(env, u.ws);
+    for (const a of teamOn(cfg)) { const r = await teamStep(env, u, a[0], batch); if (r.status === 'skipped' || r.status === 'failed' || r.status === 'stopped') notes.push(`${r.name}: ${r.note || r.status}`); if (r.status === 'stopped') break; }
+  } finally { await teamFinish(env, u, batch, notes.join(' | ').slice(0, 300), day); }
+}
+// scheduled runs: once per local day, inside a window of 10 hours after the chosen hour (so enabling it late in the day does not fire at once)
+async function teamTick(env, force) {
+  await ensureTeam(env);
+  const now = Date.now(); let n = 0;
+  for (const c of await all(env, 'SELECT * FROM team_cfg WHERE enabled=1 LIMIT 50')) {
+    const loc = new Date(now + (c.tz | 0) * 6e4), day = loc.toISOString().slice(0, 10), h = loc.getUTCHours();
+    if (c.last_day === day || h < c.hour || h > c.hour + 10) continue;
+    const claim = await run(env, 'UPDATE team_cfg SET running=? WHERE owner=? AND running<?', now, c.owner, now - 24e4);
+    if (!claim.meta || !claim.meta.changes) continue;
+    const row = await one(env, 'SELECT * FROM users WHERE email=?', c.owner);
+    if (!row) { await run(env, 'UPDATE team_cfg SET running=0 WHERE owner=?', c.owner); continue; }
+    await teamRun(env, await wsInfo(env, row), 'c' + day.replace(/-/g, ''), day);
+    if (++n >= (force ? 5 : 1)) break;
+  }
+  return n;
+}
+async function teamTickMaybe(env) {
+  if (Date.now() - LAST_TEAM < 6e5) return; LAST_TEAM = Date.now();
+  try { if (!env.QV_KV || await cooldown(env, 'cd:team', 600)) return; await teamTick(env, false); } catch { /* never block a request */ }
+}
+
 export default {
   // optional cron trigger (Workers): sends overdue reminders even when nobody visits. Pages ignores this; traffic triggers the same job hourly.
   async scheduled(event, env, ctx) {
-    ctx.waitUntil((async () => { await ensureSchema(env); await ensureTail(env); await sweepOverdue(env, baseOf(env, { origin: '' }), brandOf(env)); await fdPushTick(env, true); })().catch(() => {}));
+    ctx.waitUntil((async () => { await ensureSchema(env); await ensureTail(env); await sweepOverdue(env, baseOf(env, { origin: '' }), brandOf(env)); await fdPushTick(env, true); await teamTick(env, true); })().catch(() => {}));
   },
   async fetch(req, env, ctx) {
     const url = new URL(req.url), p = url.pathname;
@@ -3865,7 +4215,7 @@ export default {
       if (p.startsWith('/api/inbox/')) return await fdInboxApi(req, env, ctx, url);
       const ib = fdInboxRoute(url); if (ib) return ib;
       const isApi = p.startsWith('/api/');
-      if (isApi || p.startsWith('/s/')) { await ensureSchema(env); await ensureTail(env); background(ctx, maybeSweep(env, baseOf(env, url), brandOf(env))); background(ctx, fdPushTick(env)); }
+      if (isApi || p.startsWith('/s/')) { await ensureSchema(env); await ensureTail(env); background(ctx, maybeSweep(env, baseOf(env, url), brandOf(env))); background(ctx, fdPushTick(env)); background(ctx, teamTickMaybe(env)); }
       if (isApi) return cors(env, req, await api(req, env, ctx, url));
       const sr = seoRoute(req, env, url); if (sr) return sr;
       const pg = await pages(req, env, ctx, url); if (pg) return pg;
