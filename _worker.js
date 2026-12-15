@@ -1858,16 +1858,17 @@ async function api(req, env, ctx, url) {
     const u = await needUser(); return json(await all(env, 'SELECT id,agent,input,output,tokens,gateway,ms,at FROM runs WHERE owner=? ORDER BY at DESC LIMIT ?', u.ws, intParam(q.get('limit'), 50, 1, 200)));
   }
   // ----- Morning Team inbound webhooks (public: Shopify and Facebook cannot send a Bearer token) -----
-  if ((mm = p.match(/^\/api\/morning\/in\/(shopify|facebook)\/([a-f0-9]{32})$/))) {
+  if ((mm = p.match(/^\/api\/morning\/in\/(shopify|facebook|instagram|whatsapp)\/([a-f0-9]{32})$/))) {
     await ensureTeam(env);
     const hk = await one(env, 'SELECT * FROM team_hooks WHERE token=?', mm[2]); if (!hk) return fail(404, 'Unknown link');
     if (limited(req, 'tin', 600, 60000, mm[2])) return fail(429, 'Too many requests');
-    if (mm[1] === 'facebook' && m === 'GET') return q.get('hub.mode') === 'subscribe' && q.get('hub.verify_token') === mm[2] ? new Response(String(q.get('hub.challenge') || ''), { status: 200, headers: { 'content-type': 'text/plain' } }) : fail(403, 'Verify token mismatch');
+    if (mm[1] !== 'shopify' && m === 'GET') return q.get('hub.mode') === 'subscribe' && q.get('hub.verify_token') === mm[2] ? new Response(String(q.get('hub.challenge') || ''), { status: 200, headers: { 'content-type': 'text/plain' } }) : fail(403, 'Verify token mismatch');
     if (m !== 'POST') return fail(405, 'POST only');
     const raw = await req.text(); if (raw.length > 1e6) return fail(413, 'Payload too large');
-    if (mm[1] === 'shopify' ? hk.shopify_secret && !teamEq(await teamSig(hk.shopify_secret, raw, 'b64'), req.headers.get('x-shopify-hmac-sha256') || '') : hk.fb_secret && !teamEq('sha256=' + await teamSig(hk.fb_secret, raw, 'hex'), req.headers.get('x-hub-signature-256') || '')) return fail(401, 'Bad signature');
+    const sg = mm[1] === 'shopify' ? hk.shopify_secret : mm[1] === 'whatsapp' ? hk.wa_secret : hk.fb_secret; // Facebook and Instagram share the Meta app secret
+    if (sg && !teamEq(mm[1] === 'shopify' ? await teamSig(sg, raw, 'b64') : 'sha256=' + await teamSig(sg, raw, 'hex'), (mm[1] === 'shopify' ? req.headers.get('x-shopify-hmac-sha256') : req.headers.get('x-hub-signature-256')) || '')) return fail(401, 'Bad signature');
     let j; try { j = JSON.parse(raw); } catch { return fail(400, 'Invalid JSON'); }
-    const rows = mm[1] === 'shopify' ? teamShopify(j, req.headers.get('x-shopify-topic') || '', req.headers.get('x-shopify-webhook-id') || rid()) : teamFacebook(j), now = Date.now();
+    const rows = mm[1] === 'shopify' ? teamShopify(j, req.headers.get('x-shopify-topic') || '', req.headers.get('x-shopify-webhook-id') || rid()) : mm[1] === 'instagram' ? teamInstagram(j) : mm[1] === 'whatsapp' ? teamWhatsApp(j, hk.wa_phone) : teamFacebook(j), now = Date.now();
     for (const r of rows) await run(env, 'INSERT OR REPLACE INTO team_feed(id,owner,kind,body,at,ref) VALUES(?,?,?,?,?,?)', mm[2].slice(0, 8) + '-' + r.id, hk.owner, r.kind, r.body.slice(0, 2000), now, r.ref ? JSON.stringify(r.ref) : '');
     if (rows.length) await run(env, 'DELETE FROM team_feed WHERE owner=? AND (at<? OR id NOT IN (SELECT id FROM team_feed WHERE owner=? ORDER BY at DESC LIMIT 300))', hk.owner, now - 7 * 864e5, hk.owner);
     return json({ ok: true, stored: rows.length }); // ignored topics also return 200 so Shopify never disables the webhook
@@ -1881,9 +1882,9 @@ async function api(req, env, ctx, url) {
         cfg: { enabled: cfg.enabled | 0, hour: cfg.hour | 0, tz: cfg.tz | 0, agents: teamOn(cfg).map((a) => a[0]), last_at: +cfg.last_at || 0, last_day: cfg.last_day || '', last_note: cfg.last_note || '' },
         pack: TEAM_PACK.map((a) => ({ id: a[0], name: a[1], mod: a[2], need: a[3], base: a[4], prompt: ov[a[0]] ? ov[a[0]].prompt : a[4], custom: !!ov[a[0]], src: ov[a[0]] ? ov[a[0]].src || '' : '' })), rules: TEAM_RULES,
         know: await all(env, 'SELECT name,body,at FROM team_know WHERE owner=? ORDER BY name', u.ws),
-        inbox: (await all(env, 'SELECT id,batch,agent,title,body,status,at,meta FROM team_inbox WHERE owner=? ORDER BY at DESC LIMIT 60', u.ws)).map(({ meta, ...r }) => { const mt = parse(meta, null); return mt && Array.isArray(mt.replies) && mt.replies.length ? { ...r, replies: mt.replies.map((x) => ({ k: x.k, who: x.who, text: x.text, state: x.state, err: x.err || '', can: !!x.ref })) } : r; }),
+        inbox: (await all(env, 'SELECT id,batch,agent,title,body,status,at,meta FROM team_inbox WHERE owner=? ORDER BY at DESC LIMIT 60', u.ws)).map(({ meta, ...r }) => { const mt = parse(meta, null); return mt && Array.isArray(mt.replies) && mt.replies.length ? { ...r, replies: mt.replies.map((x) => ({ k: x.k, who: x.who, text: x.text, state: x.state, err: x.err || '', can: !!x.ref, ch: x.ref ? TEAM_CH[x.ref.t] || '' : '' })) } : r; }),
         feed: Object.fromEntries(feed.map((r) => [r.kind, r.n])),
-        notify: { telegram: !!(env.OWNER_EMAIL && u.ws === String(env.OWNER_EMAIL).trim().toLowerCase() && env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID), fbPost: !!(await one(env, "SELECT 1 x FROM team_hooks WHERE owner=? AND fb_token!=''", u.ws)), webhook: !!hook },
+        notify: { telegram: !!(env.OWNER_EMAIL && u.ws === String(env.OWNER_EMAIL).trim().toLowerCase() && env.TELEGRAM_BOT_TOKEN && env.TELEGRAM_CHAT_ID), post: await teamPostFlags(env, u.ws), webhook: !!hook },
         ai: !!env.ANTHROPIC_API_KEY, role: u.role,
         inbound: u.role === 'Admin' ? await teamInbound(env, u.ws, baseOf(env, url)) : null,
       });
@@ -1934,13 +1935,24 @@ async function api(req, env, ctx, url) {
     if (p === '/api/morning/inbound' && m === 'POST') {
       await admin(u); const b = await readBody(3000), cur = await one(env, 'SELECT * FROM team_hooks WHERE owner=?', u.ws), sec = (v) => String(v || '').trim().slice(0, 200);
       if (!cur || b.action === 'rotate') await run(env, 'INSERT OR REPLACE INTO team_hooks(owner,token,shopify_secret,fb_secret,at) VALUES(?,?,?,?,?)', u.ws, rid(16), cur ? cur.shopify_secret : '', cur ? cur.fb_secret : '', Date.now());
-      if (b.action === 'secrets') await run(env, "UPDATE team_hooks SET shopify_secret=COALESCE(NULLIF(?,''),shopify_secret),fb_secret=COALESCE(NULLIF(?,''),fb_secret),fb_token=COALESCE(NULLIF(?,''),fb_token) WHERE owner=?", sec(b.shopify_secret), sec(b.fb_secret), String(b.fb_token || '').trim().slice(0, 700), u.ws);
-      if (b.action === 'fbclear') await run(env, "UPDATE team_hooks SET fb_token='' WHERE owner=?", u.ws);
-      if (b.action === 'fbcheck') { // asks Facebook which Page the saved token belongs to; nothing is posted
-        const t = ((await one(env, 'SELECT fb_token FROM team_hooks WHERE owner=?', u.ws)) || {}).fb_token; if (!t) return fail(400, 'Save a Page token first');
-        const r = await fetch(`https://graph.facebook.com/${teamFbV(env)}/me?fields=id,name&access_token=${encodeURIComponent(t)}`, { signal: AbortSignal.timeout(10000) }).catch(() => null), j = r ? await r.json().catch(() => ({})) : {};
-        if (!r || !r.ok || j.error) return fail(400, teamFbErr(j.error, r ? '' : 'Facebook did not answer. Try again.'));
-        return json({ ok: true, name: String(j.name || '').slice(0, 80) });
+      const tk = (v) => String(v || '').trim().slice(0, 900);
+      if (b.action === 'secrets') await run(env, "UPDATE team_hooks SET shopify_secret=COALESCE(NULLIF(?,''),shopify_secret),fb_secret=COALESCE(NULLIF(?,''),fb_secret),fb_token=COALESCE(NULLIF(?,''),fb_token),ig_token=COALESCE(NULLIF(?,''),ig_token),wa_token=COALESCE(NULLIF(?,''),wa_token),wa_secret=COALESCE(NULLIF(?,''),wa_secret),wa_phone=COALESCE(NULLIF(?,''),wa_phone) WHERE owner=?", sec(b.shopify_secret), sec(b.fb_secret), tk(b.fb_token), tk(b.ig_token), tk(b.wa_token), sec(b.wa_secret), String(b.wa_phone || '').replace(/\D/g, '').slice(0, 30), u.ws);
+      if (b.action === 'clear' || b.action === 'fbclear') { const col = { facebook: 'fb_token', instagram: 'ig_token', whatsapp: 'wa_token' }[b.which || 'facebook']; if (col) await run(env, `UPDATE team_hooks SET ${col}='' WHERE owner=?`, u.ws); }
+      if (b.action === 'check' || b.action === 'fbcheck') { // asks the platform whose token this is; nothing is posted
+        const which = b.which || 'facebook', h = (await one(env, 'SELECT fb_token,ig_token,wa_token,wa_phone FROM team_hooks WHERE owner=?', u.ws)) || {}, v = teamFbV(env);
+        const get = async (url, bearer) => { const r = await fetch(url, { headers: bearer ? { authorization: 'Bearer ' + bearer } : {}, signal: AbortSignal.timeout(10000) }).catch(() => null); return { r, j: r ? await r.json().catch(() => ({})) : {} }; };
+        let x, name = '';
+        if (which === 'facebook') { if (!h.fb_token) return fail(400, 'Save a Facebook Page token first'); x = await get(`https://graph.facebook.com/${v}/me?fields=id,name&access_token=${encodeURIComponent(h.fb_token)}`); name = x.j.name; }
+        else if (which === 'instagram') {
+          if (h.ig_token) { x = await get(`https://graph.instagram.com/${v}/me?fields=user_id,username`, h.ig_token); name = x.j.username; }
+          else if (h.fb_token) { x = await get(`https://graph.facebook.com/${v}/me?fields=name,instagram_business_account{username}&access_token=${encodeURIComponent(h.fb_token)}`); if (x.r && x.r.ok && !x.j.error && !(x.j.instagram_business_account && x.j.instagram_business_account.username)) return fail(400, 'This Facebook Page has no Instagram professional account linked to it'); name = x.j.instagram_business_account && x.j.instagram_business_account.username; }
+          else return fail(400, 'Save the Facebook Page token (or an Instagram token) first');
+        } else {
+          if (!h.wa_token || !h.wa_phone) return fail(400, 'Save the WhatsApp token and the Phone number ID first');
+          x = await get(`https://graph.facebook.com/${v}/${encodeURIComponent(h.wa_phone)}?fields=display_phone_number,verified_name`, h.wa_token); name = [x.j.verified_name, x.j.display_phone_number].filter(Boolean).join(' · ');
+        }
+        if (!x.r || !x.r.ok || x.j.error) return fail(400, teamFbErr(x.j.error, x.r ? '' : 'The platform did not answer. Try again.'));
+        return json({ ok: true, name: String(name || '').slice(0, 90) });
       }
       await audit(env, u.ws, u.email, 'team.inbound', String(b.action || 'create').slice(0, 20));
       return json({ ok: true });
@@ -1980,11 +1992,11 @@ async function api(req, env, ctx, url) {
       const b = await readBody(30000), ok = mm[2] === 'approve', meta = parse(row.meta, null);
       if (ok && meta && Array.isArray(meta.replies) && meta.replies.length) {
         // replies to Facebook comments and Messenger messages: the ticked ones are posted to the Page, the rest stay as text
-        const tok = ((await one(env, 'SELECT fb_token FROM team_hooks WHERE owner=?', u.ws)) || {}).fb_token, res = await teamPostReplies(env, tok, meta, Array.isArray(b.replies) ? b.replies : []);
+        const hk = (await one(env, 'SELECT fb_token,ig_token,wa_token,wa_phone FROM team_hooks WHERE owner=?', u.ws)) || {}, tok = hk.fb_token || hk.ig_token || hk.wa_token, res = await teamPostReplies(env, { fb: hk.fb_token, ig: hk.ig_token, wa: hk.wa_token, wp: hk.wa_phone }, meta, Array.isArray(b.replies) ? b.replies : []);
         const text = meta.replies.map((r) => `[${r.k}] ${r.text}`).join('\n\n').slice(0, 8000);
         await run(env, 'UPDATE team_inbox SET status=?,body=?,meta=?,decided=? WHERE id=?', res.failed ? 'pending' : 'approved', text, JSON.stringify(meta), res.failed ? 0 : Date.now(), row.id);
         await audit(env, u.ws, u.email, 'team.approve', row.agent + ' posted=' + res.posted);
-        const sent = res.failed ? false : await teamNotify(env, u, 'team.approved', { agent: row.agent, title: row.title, message: text.slice(0, 3500), posted: res.posted }, `✅ Approved · ${row.title} · ${res.posted} reply(ies) posted to Facebook${tok ? '' : ' (Page token not saved: copy them by hand)'}\n\n${text.slice(0, 3300)}`);
+        const sent = res.failed ? false : await teamNotify(env, u, 'team.approved', { agent: row.agent, title: row.title, message: text.slice(0, 3500), posted: res.posted }, `✅ Approved · ${row.title} · ${res.posted} reply(ies) posted${tok ? '' : ' (no token saved: copy them by hand)'}\n\n${text.slice(0, 3300)}`);
         return json({ id: row.id, status: res.failed ? 'pending' : 'approved', posted: res.posted, failed: res.failed, firstError: res.firstError, sent });
       }
       const text = String(b.text || row.body).slice(0, 8000);
@@ -4022,6 +4034,30 @@ function teamShopify(j, topic, wid) {
   }
   return [];
 }
+
+// Instagram (object "instagram"): comments on your posts and direct messages
+function teamInstagram(j) {
+  const out = [];
+  for (const e of j.entry || []) {
+    for (const c of e.changes || []) { const v = c.value || {}; if (c.field === 'comments' && v.id && v.text && !v.parent_id && !(v.from && String(v.from.id) === String(e.id))) out.push({ id: 'ic-' + v.id, kind: 'comments', body: `[Instagram comment] ${String((v.from && v.from.username) || 'Customer').slice(0, 40)}: ${String(v.text).slice(0, 600)}`, ref: { t: 'ic', id: String(v.id) } }); }
+    for (const x of e.messaging || []) { const mg = x.message; if (mg && mg.text && !mg.is_echo && x.sender && String(x.sender.id) !== String(e.id)) out.push({ id: 'im-' + (mg.mid || rid()), kind: 'comments', body: `[Instagram message] ${String(mg.text).slice(0, 600)}`, ref: { t: 'im', id: String(x.sender.id) } }); }
+  }
+  return out;
+}
+// WhatsApp Cloud API (object "whatsapp_business_account"): text messages from customers
+function teamWhatsApp(j, fallbackPhoneId) {
+  const out = [];
+  for (const e of j.entry || []) for (const c of e.changes || []) {
+    if (c.field !== 'messages') continue; const v = c.value || {}, pn = String((v.metadata && v.metadata.phone_number_id) || fallbackPhoneId || ''), cs = v.contacts || [];
+    for (const mg of v.messages || []) {
+      if (mg.type !== 'text' || !mg.text || !mg.text.body) continue;
+      const ct = cs.find((x) => x && (x.wa_id === mg.from || x.user_id === mg.from_user_id)) || cs[0] || {}, to = String(mg.from || ''), u = String(mg.from_user_id || ct.user_id || '');
+      if (!pn || (!to && !u)) continue;
+      out.push({ id: 'w-' + mg.id, kind: 'comments', body: `[WhatsApp] ${String((ct.profile && ct.profile.name) || 'Customer').slice(0, 40)}: ${String(mg.text.body).slice(0, 600)}`, ref: { t: 'w', pn, to, u } });
+    }
+  }
+  return out;
+}
 function teamFacebook(j) {
   const out = [];
   for (const e of j.entry || []) {
@@ -4032,30 +4068,49 @@ function teamFacebook(j) {
 }
 
 async function teamInbound(env, owner, base) {
-  const h = await one(env, 'SELECT token,shopify_secret,fb_secret,fb_token FROM team_hooks WHERE owner=?', owner); if (!h) return { token: '' };
+  const h = await one(env, 'SELECT token,shopify_secret,fb_secret,fb_token,ig_token,wa_token,wa_secret,wa_phone FROM team_hooks WHERE owner=?', owner); if (!h) return { token: '' };
   const last = async (w) => ((await one(env, `SELECT MAX(at) t FROM team_feed WHERE owner=? AND ${w}`, owner)) || {}).t || 0;
-  return { token: h.token, base, shopify: !!h.shopify_secret, facebook: !!h.fb_secret, post: !!h.fb_token, last: { shopify: await last("body LIKE '[Shopify]%'"), facebook: await last("(body LIKE '[Facebook%' OR body LIKE '[Messenger]%')") } };
+  return { token: h.token, base, secret: { shopify: !!h.shopify_secret, facebook: !!h.fb_secret, whatsapp: !!h.wa_secret }, phone: h.wa_phone || '', post: { facebook: !!h.fb_token, instagram: !!(h.ig_token || h.fb_token), whatsapp: !!h.wa_token }, igOwn: !!h.ig_token,
+    last: { shopify: await last("body LIKE '[Shopify]%'"), facebook: await last("(body LIKE '[Facebook%' OR body LIKE '[Messenger]%')"), instagram: await last("body LIKE '[Instagram%'"), whatsapp: await last("body LIKE '[WhatsApp]%'") } };
 }
 // ---------- Facebook: post the replies the owner approved (Graph API; Page access token saved by the owner) ----------
 const teamFbV = (env) => String(env.FB_GRAPH_VERSION || 'v25.0').replace(/[^v0-9.]/g, '').slice(0, 8) || 'v25.0';
 function teamFbErr(e, net) {
   if (net) return net; e = e || {};
-  const c = e.code | 0, sub = e.error_subcode | 0, msg = String(e.message || 'Facebook refused the request');
-  if (c === 190) return 'The Page token is invalid or expired. Create a new one and save it.';
-  if (sub === 2018278 || /outside.*window|24.?hour/i.test(msg)) return 'This person wrote more than 24 hours ago, so Messenger does not allow a reply any more.';
-  if (c === 10 || c === 200 || c === 299 || /permission/i.test(msg)) return 'The token is missing a permission (pages_manage_engagement for comments, pages_messaging for Messenger).';
+  const c = e.code | 0, sub = e.error_subcode | 0, msg = String(e.message || 'The platform refused the request');
+  if (c === 190) return 'The access token is invalid or expired. Create a new one and save it.';
+  if (c === 131047 || sub === 2018278 || /outside.*window|24.?hour|re-?engagement/i.test(msg)) return 'This person wrote more than 24 hours ago, so a free-form reply is not allowed any more.';
+  if (c === 131030 || c === 131026) return 'This number is not allowed or is not on WhatsApp.';
+  if (c === 10 || c === 200 || c === 299 || c === 3 || /permission/i.test(msg)) return 'The token is missing a permission (Facebook: pages_manage_engagement, pages_messaging. Instagram: instagram_manage_comments, instagram_manage_messages. WhatsApp: whatsapp_business_messaging).';
   if (c === 100 && /does not exist|cannot be loaded|unsupported/i.test(msg)) return 'The comment was deleted or cannot be replied to.';
-  if (c === 4 || c === 17 || c === 32 || c === 613) return 'Facebook is limiting requests right now. Try again in a few minutes.';
+  if (c === 4 || c === 17 || c === 32 || c === 613 || c === 130429) return 'The platform is limiting requests right now. Try again in a few minutes.';
   return msg.slice(0, 160);
 }
-async function teamFbCall(env, tok, path, body) {
+async function teamFbCall(env, tok, path, body, opt = {}) {
   try {
-    const r = await fetch(`https://graph.facebook.com/${teamFbV(env)}/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ ...body, access_token: tok }), signal: AbortSignal.timeout(10000) });
+    const r = await fetch(`https://${opt.host || 'graph.facebook.com'}/${teamFbV(env)}/${path}`, { method: 'POST', headers: { 'content-type': 'application/json', ...(opt.bearer ? { authorization: 'Bearer ' + tok } : {}) }, body: JSON.stringify(opt.bearer ? body : { ...body, access_token: tok }), signal: AbortSignal.timeout(10000) });
     const j = await r.json().catch(() => ({}));
     return r.ok && !j.error ? { ok: true } : { ok: false, err: teamFbErr(j.error) };
-  } catch { return { ok: false, err: teamFbErr(null, 'Facebook did not answer. Try again.') }; }
+  } catch { return { ok: false, err: teamFbErr(null, 'The platform did not answer. Try again.') }; }
 }
-const teamFbSend = (env, tok, ref, text) => ref.t === 'm' ? teamFbCall(env, tok, 'me/messages', { recipient: { id: ref.id }, messaging_type: 'RESPONSE', message: { text: text.slice(0, 1900) } }) : teamFbCall(env, tok, encodeURIComponent(ref.id) + '/comments', { message: text });
+const TEAM_CH = { c: 'facebook', m: 'facebook', ic: 'instagram', im: 'instagram', w: 'whatsapp' }, TEAM_CHN = { facebook: 'Facebook', instagram: 'Instagram', whatsapp: 'WhatsApp' };
+// which saved token a reply needs (Instagram uses its own token if saved, otherwise the Facebook Page token)
+function teamTokFor(toks, ref) {
+  const ch = TEAM_CH[ref.t];
+  if (ch === 'facebook') return toks.fb ? { tok: toks.fb } : { err: 'Save the Facebook Page token first' };
+  if (ch === 'instagram') return toks.ig ? { tok: toks.ig, own: true } : toks.fb ? { tok: toks.fb } : { err: 'Save the Facebook Page token (or an Instagram token) first' };
+  if (ch === 'whatsapp') return toks.wa ? { tok: toks.wa } : { err: 'Save the WhatsApp token first' };
+  return { err: 'Unknown channel' };
+}
+function teamSend(env, tk, ref, text, fallbackPhoneId) {
+  const t = ref.t, tok = tk.tok;
+  if (t === 'm') return teamFbCall(env, tok, 'me/messages', { recipient: { id: ref.id }, messaging_type: 'RESPONSE', message: { text: text.slice(0, 1900) } });
+  if (t === 'c') return teamFbCall(env, tok, encodeURIComponent(ref.id) + '/comments', { message: text });
+  if (t === 'ic') return teamFbCall(env, tok, encodeURIComponent(ref.id) + '/replies', { message: text.slice(0, 2000) }, tk.own ? { host: 'graph.instagram.com', bearer: true } : {});
+  if (t === 'im') return teamFbCall(env, tok, 'me/messages', { recipient: { id: ref.id }, message: { text: text.slice(0, 950) } }, tk.own ? { host: 'graph.instagram.com', bearer: true } : {});
+  const pn = ref.pn || fallbackPhoneId; if (!pn) return Promise.resolve({ ok: false, err: 'Save the WhatsApp Phone number ID first' });
+  return teamFbCall(env, tok, encodeURIComponent(pn) + '/messages', { messaging_product: 'whatsapp', recipient_type: 'individual', ...(ref.to ? { to: ref.to } : { recipient: ref.u }), type: 'text', text: { body: text.slice(0, 4000) } }, { bearer: true });
+}
 // the Replier answers "[C1] text [C2] text ..."; each answer is paired with the comment or message it belongs to
 function teamReplies(text, items) {
   const parts = String(text).split(/^\s*\[(C\d{1,2})\]\s*/m), out = [];
@@ -4063,18 +4118,21 @@ function teamReplies(text, items) {
   return out;
 }
 // posts the ticked replies one by one; a reply that was posted is never posted twice
-async function teamPostReplies(env, tok, meta, edits) {
+async function teamPostReplies(env, toks, meta, edits) {
   let posted = 0, failed = 0, firstError = '';
   for (const r of meta.replies) {
     const e = edits.find((x) => x && x.k === r.k); if (e && typeof e.text === 'string' && e.text.trim()) r.text = e.text.trim().slice(0, 1900);
     if (r.state === 'posted') continue;
-    if (!tok || !e || !e.post) { r.state = 'skipped'; continue; }
-    if (!r.ref) { r.state = 'failed'; r.err = 'Pasted data has no Facebook ID, copy this reply by hand'; failed++; firstError = firstError || r.err; continue; }
-    const x = await teamFbSend(env, tok, r.ref, r.text);
-    if (x.ok) { r.state = 'posted'; delete r.err; posted++; } else { r.state = 'failed'; r.err = x.err; failed++; firstError = firstError || x.err; }
+    if (!e || !e.post) { r.state = 'skipped'; continue; }
+    const fail1 = (m) => { r.state = 'failed'; r.err = m; failed++; firstError = firstError || m; };
+    if (!r.ref) { fail1('Pasted data has no channel ID, copy this reply by hand'); continue; }
+    const tk = teamTokFor(toks, r.ref); if (!tk.tok) { fail1(tk.err); continue; }
+    const x = await teamSend(env, tk, r.ref, r.text, toks.wp);
+    if (x.ok) { r.state = 'posted'; delete r.err; posted++; } else fail1(x.err);
   }
   return { posted, failed, firstError };
 }
+async function teamPostFlags(env, owner) { const h = (await one(env, 'SELECT fb_token,ig_token,wa_token FROM team_hooks WHERE owner=?', owner)) || {}; return { facebook: !!h.fb_token, instagram: !!(h.ig_token || h.fb_token), whatsapp: !!h.wa_token }; }
 // marketplace packs: the seller's prompts and knowledge-file NAMES are stored with the listing and installed on the buyer's Team page when the founder confirms the payment
 async function teamPackOf(env, item) { await ensureTeam(env); const r = await one(env, 'SELECT pack FROM team_packs WHERE item=?', item); return r ? parse(r.pack, null) : null; }
 async function teamInstallPack(env, ws, pack) {
@@ -4094,7 +4152,7 @@ function ensureTeam(env) {
     env.DB.prepare('CREATE TABLE IF NOT EXISTS team_feed(id TEXT PRIMARY KEY,owner TEXT,kind TEXT,body TEXT,at INTEGER)'),
     env.DB.prepare("CREATE TABLE IF NOT EXISTS team_inbox(id TEXT PRIMARY KEY,owner TEXT,batch TEXT,agent TEXT,title TEXT,body TEXT,status TEXT DEFAULT 'pending',at INTEGER,decided INTEGER DEFAULT 0)"),
   ]).then(async () => { // columns added later: harmless when they already exist
-    for (const q of ["ALTER TABLE team_prompts ADD COLUMN src TEXT DEFAULT ''", "ALTER TABLE team_feed ADD COLUMN ref TEXT DEFAULT ''", "ALTER TABLE team_inbox ADD COLUMN meta TEXT DEFAULT ''", "ALTER TABLE team_hooks ADD COLUMN fb_token TEXT DEFAULT ''"]) { try { await env.DB.prepare(q).run(); } catch { /* already there */ } }
+    for (const q of ["ALTER TABLE team_prompts ADD COLUMN src TEXT DEFAULT ''", "ALTER TABLE team_feed ADD COLUMN ref TEXT DEFAULT ''", "ALTER TABLE team_inbox ADD COLUMN meta TEXT DEFAULT ''", "ALTER TABLE team_hooks ADD COLUMN fb_token TEXT DEFAULT ''", "ALTER TABLE team_hooks ADD COLUMN ig_token TEXT DEFAULT ''", "ALTER TABLE team_hooks ADD COLUMN wa_token TEXT DEFAULT ''", "ALTER TABLE team_hooks ADD COLUMN wa_secret TEXT DEFAULT ''", "ALTER TABLE team_hooks ADD COLUMN wa_phone TEXT DEFAULT ''"]) { try { await env.DB.prepare(q).run(); } catch { /* already there */ } }
   }).catch((e) => { TEAM_READY = null; throw e; });
   return TEAM_READY;
 }

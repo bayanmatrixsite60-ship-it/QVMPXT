@@ -1745,16 +1745,23 @@ const tmImport=async f=>{if(!f)return;if(f.size>300000)throw Error("The file is 
  if(!ag.length&&!kn.length)throw Error("The pack is empty");
  TM.imp={ag,kn};TM.skip=1;route();setTimeout(()=>{const e=$("#tmimp");if(e)e.scrollIntoView({block:"start"})},60)};
 document.addEventListener("change",e=>{if(e.target&&e.target.id==="tmf"){const f=e.target.files[0];e.target.value="";guard(()=>tmImport(f))}});
+const TMC={facebook:"Facebook",instagram:"Instagram",whatsapp:"WhatsApp"};
 const tmInb=d=>{const n=d.inbound;if(d.role!=="Admin")return"";
- if(!n||!n.token)return`<h2>${I("Share2")} Connect Shopify and Facebook</h2><div class="card c5"><p class="mu" style="margin:0 0 8px">Create your private links once. Shopify orders and stock, and Facebook comments and Messenger messages, then arrive on their own.</p><div class="r"><button class="btn pri" data-a="tmin" data-x="create">Create my links</button></div></div>`;
- const so=n.base+"/api/morning/in/shopify/"+n.token,fb=n.base+"/api/morning/in/facebook/"+n.token,lt=t=>t?"last received "+tfmt(t):"nothing received yet",cp=v=>`<div class="r"><input readonly value="${esc(v)}" onclick="this.select()"><button class="btn" data-a="tmcopy" data-v="${esc(v)}">Copy</button></div>`;
- return`<h2>${I("Share2")} Connect Shopify and Facebook</h2><div class="g"><div class="card c2"><b>Shopify</b> <span class="mu">· ${lt(n.last.shopify)} · signature check ${n.shopify?"on":"off"}</span><p class="mu" style="margin:6px 0">1. Shopify admin, Settings, Notifications, Webhooks, Create webhook.<br>2. Make 4 webhooks (format JSON): Order creation, Order cancellation, Refund create, Product update. Use this link as the URL:</p>${cp(so)}<p class="mu" style="margin:6px 0">3. At the bottom of that page Shopify shows a signing secret. Paste it below (recommended, it blocks fake requests).</p><div class="r"><input id="tsh" type="password" autocomplete="off" placeholder="${n.shopify?"Saved. Paste a new one to replace":"Shopify signing secret"}"></div></div>
-<div class="card c1"><b>Facebook</b> <span class="mu">· ${lt(n.last.facebook)} · signature check ${n.facebook?"on":"off"}</span><p class="mu" style="margin:6px 0">1. developers.facebook.com, your app, Webhooks, Page. Callback URL:</p>${cp(fb)}<p class="mu" style="margin:6px 0">Verify token:</p>${cp(n.token)}<p class="mu" style="margin:6px 0">2. Subscribe to <b>feed</b> and <b>messages</b>, and connect your Page to the app. 3. App settings, Basic, copy the App Secret and paste it here:</p><div class="r"><input id="tfs" type="password" autocomplete="off" placeholder="${n.facebook?"Saved. Paste a new one to replace":"Facebook App Secret"}"></div><p class="mu" style="margin:6px 0">4. To post approved replies to Facebook, paste a <b>Page access token</b> with pages_manage_engagement, pages_read_engagement and pages_messaging. Token: ${n.post?"saved":"not saved"}. Replies appear as your Page. Messenger replies work only within 24 hours of the customer's message.</p><div class="r"><input id="tpt" type="password" autocomplete="off" placeholder="${n.post?"Saved. Paste a new one to replace":"Facebook Page access token"}"></div><div class="r"><button class="btn" data-a="tmfbchk">Check token</button>${n.post?`<button class="btn" data-a="tmfbclr">Remove token</button>`:""}</div><p class="mu" style="margin:6px 0">Easier, no Meta app: in Zapier or n8n use "new comment on Page" and send it to /api/morning/feed with your API key.</p></div></div><div class="r"><button class="btn pri" data-a="tmsec">Save secrets</button><button class="btn" data-a="tmin" data-x="rotate">New links (old ones stop)</button></div>`};
+ if(!n||!n.token)return`<h2>${I("Share2")} Connect Shopify, Facebook, Instagram and WhatsApp</h2><div class="card c5"><p class="mu" style="margin:0 0 8px">Create your private links once. Shopify orders and stock, and the comments and messages from Facebook, Instagram and WhatsApp, then arrive on their own.</p><div class="r"><button class="btn pri" data-a="tmin" data-x="create">Create my links</button></div></div>`;
+ const u=n.base+"/api/morning/in/",tk=n.token,lt=t=>t?"last received "+tfmt(t):"nothing received yet",on=x=>x?"on":"off",cp=v=>`<div class="r"><input readonly value="${esc(v)}" onclick="this.select()"><button class="btn" data-a="tmcopy" data-v="${esc(v)}">Copy</button></div>`,
+  pw=(id,ph,saved)=>`<div class="r"><input id="${id}" type="password" autocomplete="off" placeholder="${saved?"Saved. Paste a new one to replace":ph}"></div>`,
+  chk=(w,saved)=>`<div class="r"><button class="btn" data-a="tmchk" data-w="${w}">Check connection</button>${saved?`<button class="btn" data-a="tmclr" data-w="${w}">Remove token</button>`:""}</div>`;
+ return`<h2>${I("Share2")} Connect your shop and chats</h2><p class="mu">Each card has the link to paste into the other service. Replies you approve are posted back from here.</p><div class="g">
+<div class="card c2"><b>Shopify</b> <span class="mu">· ${lt(n.last.shopify)} · signature check ${on(n.secret.shopify)}</span><p class="mu" style="margin:6px 0">1. Shopify admin, Settings, Notifications, Webhooks, Create webhook.<br>2. Make 4 webhooks (format JSON): Order creation, Order cancellation, Refund create, Product update. URL:</p>${cp(u+"shopify/"+tk)}<p class="mu" style="margin:6px 0">3. Shopify shows a signing secret at the bottom of that page. Paste it (recommended):</p>${pw("tsh","Shopify signing secret",n.secret.shopify)}</div>
+<div class="card c1"><b>Facebook</b> <span class="mu">· ${lt(n.last.facebook)} · signature check ${on(n.secret.facebook)} · replies ${n.post.facebook?"can be posted":"not connected"}</span><p class="mu" style="margin:6px 0">1. developers.facebook.com, your app, Webhooks, Page. Callback URL:</p>${cp(u+"facebook/"+tk)}<p class="mu" style="margin:6px 0">Verify token (same for every card):</p>${cp(tk)}<p class="mu" style="margin:6px 0">2. Subscribe to <b>feed</b> and <b>messages</b> and connect your Page to the app.<br>3. App settings, Basic: paste the App Secret (used for Facebook and Instagram):</p>${pw("tfs","Meta App Secret",n.secret.facebook)}<p class="mu" style="margin:6px 0">4. To post approved replies, paste a <b>Page access token</b> (pages_manage_engagement, pages_read_engagement, pages_messaging). Messenger replies work within 24 hours of the customer's message.</p>${pw("tpt","Facebook Page access token",n.post.facebook)}${chk("facebook",n.post.facebook)}<p class="mu" style="margin:6px 0">No Meta app? Use Zapier or n8n: "new comment on Page", then send it to /api/morning/feed with your API key.</p></div>
+<div class="card c1"><b>Instagram</b> <span class="mu">· ${lt(n.last.instagram)} · replies ${n.post.instagram?"can be posted":"not connected"}</span><p class="mu" style="margin:6px 0">1. Link your Instagram professional (Business or Creator) account to your Facebook Page.<br>2. In the same Meta app: Webhooks, choose <b>Instagram</b>. Callback URL:</p>${cp(u+"instagram/"+tk)}<p class="mu" style="margin:6px 0">Verify token: the one in the Facebook card. Subscribe to <b>comments</b> and <b>messages</b>.<br>3. Replies use your Facebook Page token. Add the permissions instagram_basic, instagram_manage_comments and instagram_manage_messages when you create it. If you connected Instagram without a Facebook Page, paste an Instagram token here instead:</p>${pw("tit","Instagram access token (optional)",n.igOwn)}${chk("instagram",n.post.instagram&&(n.igOwn||n.post.facebook))}<p class="mu" style="margin:6px 0">Comments get a public reply. Direct messages can be answered within 24 hours of the customer's message.</p></div>
+<div class="card c1"><b>WhatsApp</b> <span class="mu">· ${lt(n.last.whatsapp)} · signature check ${on(n.secret.whatsapp)} · replies ${n.post.whatsapp?"can be posted":"not connected"}</span><p class="mu" style="margin:6px 0">1. developers.facebook.com, your app, WhatsApp, Configuration, Webhook. Callback URL:</p>${cp(u+"whatsapp/"+tk)}<p class="mu" style="margin:6px 0">Verify token: the one in the Facebook card. Subscribe to <b>messages</b>.<br>2. Create a System User access token with whatsapp_business_messaging (a temporary token stops after 24 hours):</p>${pw("twt","WhatsApp access token",n.post.whatsapp)}<p class="mu" style="margin:6px 0">3. Phone number ID (WhatsApp, API setup):</p><div class="r"><input id="twp" inputmode="numeric" value="${esc(n.phone||"")}" placeholder="Phone number ID"></div><p class="mu" style="margin:6px 0">4. If WhatsApp is in a different Meta app than Facebook, paste that app's App Secret:</p>${pw("tws","WhatsApp app secret (optional)",n.secret.whatsapp)}${chk("whatsapp",n.post.whatsapp)}<p class="mu" style="margin:6px 0">Only text messages are read, and replies are free-form text within 24 hours of the customer's last message.</p></div></div>
+<div class="r"><button class="btn pri" data-a="tmsec">Save secrets and tokens</button><button class="btn" data-a="tmin" data-x="rotate">New links (old ones stop)</button></div>`};
 pg.team=()=>{const d=TM.d,hd=`<h2>${I("Zap")} Morning Team</h2>`;
  if(!WS.on())return hd+`<div class="card c3"><b>Sign in online to use the Morning Team</b><p class="mu">The team runs on the server every morning, so it needs your online account.</p></div>`;
  if(!d)return hd+`<div class="card c1 mu">Loading...</div>`;
  const c=d.cfg,adm=d.role==="Admin",tzs=TMZ.some(z=>z[0]===c.tz)?TMZ:[[c.tz,"UTC"+(c.tz>=0?"+":"-")+Math.abs(c.tz/60)],...TMZ],pend=d.inbox.filter(x=>x.status==="pending").length,tg=d.notify.telegram,wh=d.notify.webhook;
- const tmRep=(x,d)=>{const pend=x.status==="pending",post=d.notify.fbPost;return x.replies.map(r=>`<div style="margin:8px 0;padding-top:8px;border-top:1px solid rgba(128,128,128,.25)"><p class="mu" style="margin:0 0 4px">${esc(r.k)} · ${esc(r.who)}${r.state==="posted"?" · <b>posted</b>":r.state==="failed"?" · <b>failed</b>: "+esc(r.err||""):""}</p>${pend&&r.state!=="posted"?`<textarea id="rp-${x.id}-${r.k}" rows="3" style="width:100%">${esc(r.text)}</textarea>${post?`<label class="mu"><input type="checkbox" class="tmrp" data-row="${x.id}" data-k="${r.k}" ${r.can&&!/^ASK OWNER/i.test(r.text)?"checked":""} ${r.can?"":"disabled"}> Post this reply to Facebook${r.can?"":" (pasted data has no Facebook ID: copy it by hand)"}</label>`:""}`:`<div class="o" style="white-space:pre-wrap">${esc(r.text)}</div>`}</div>`).join("")+(pend?`<div class="r"><button class="btn pri" data-a="tmok" data-id="${x.id}">${post?"Approve and post":"Approve"}</button><button class="btn" data-a="tmno" data-id="${x.id}">Reject</button></div>`:"")};
+ const tmRep=(x,d)=>{const pend=x.status==="pending",post=d.notify.post||{},any=x.replies.some(r=>r.can&&post[r.ch]);return x.replies.map(r=>{const ok=r.can&&post[r.ch];return`<div style="margin:8px 0;padding-top:8px;border-top:1px solid rgba(128,128,128,.25)"><p class="mu" style="margin:0 0 4px">${esc(r.k)} · ${r.ch?"<b>"+TMC[r.ch]+"</b> · ":""}${esc(r.who)}${r.state==="posted"?" · <b>posted</b>":r.state==="failed"?" · <b>failed</b>: "+esc(r.err||""):""}</p>${pend&&r.state!=="posted"?`<textarea id="rp-${x.id}-${r.k}" rows="3" style="width:100%">${esc(r.text)}</textarea>${any||r.can?`<label class="mu"><input type="checkbox" class="tmrp" data-row="${x.id}" data-k="${r.k}" ${ok&&!/^ASK OWNER/i.test(r.text)?"checked":""} ${ok?"":"disabled"}> ${r.can?(ok?"Post this reply to "+TMC[r.ch]:"Save the "+TMC[r.ch]+" token above to post this reply"):"Pasted data has no channel ID: copy this reply by hand"}</label>`:""}`:`<div class="o" style="white-space:pre-wrap">${esc(r.text)}</div>`}</div>`}).join("")+(pend?`<div class="r"><button class="btn pri" data-a="tmok" data-id="${x.id}">${any?"Approve and post":"Approve"}</button><button class="btn" data-a="tmno" data-id="${x.id}">Reject</button></div>`:"")};
  const ib=d.inbox.length?d.inbox.map(x=>`<div class="card ${x.status==="info"?"c2":x.status==="pending"?"c5":"c1"}" style="margin:10px 0"><b>${esc(x.title)}</b> <span class="mu">· ${x.status==="info"?"morning page":x.status} · ${tfmt(x.at)}</span>${x.replies&&x.replies.length?tmRep(x,d):x.status==="pending"?`<textarea id="tb-${x.id}" rows="7" style="width:100%;margin-top:8px">${esc(x.body)}</textarea><div class="r"><button class="btn pri" data-a="tmok" data-id="${x.id}">Approve</button><button class="btn" data-a="tmno" data-id="${x.id}">Reject</button></div>`:`<div class="o" style="margin-top:8px;white-space:pre-wrap">${esc(x.body)}</div>`}</div>`).join(""):`<div class="card c1 mu">Nothing yet. Add knowledge files and data below, then tap Run now.</div>`;
 const imp=TM.imp?`<div class="card c5" id="tmimp" style="margin:10px 0"><b>Read before you import</b><p class="mu" style="margin:6px 0">These instructions decide what your agents write. Nothing is saved until you press Apply, and imported prompts stay marked "from a pack" until you mark them as reviewed.</p>${TM.imp.ag.map(a=>`<b>${esc((TM.d.pack.find(p=>p.id===a.id)||{}).name||a.id)}</b><textarea readonly rows="5" style="width:100%;margin:4px 0 8px">${esc(a.prompt)}</textarea>`).join("")}${TM.imp.kn.length?`<p class="mu" style="margin:6px 0">Knowledge files: ${TM.imp.kn.map(k=>esc(k.name)+(k.body.trim()?" (with text)":" (empty)")).join(", ")}. Files with the same name are replaced.</p>`:""}<div class="r"><button class="btn pri" data-a="tmapply">Apply import</button><button class="btn" data-a="tmcancel">Cancel</button></div></div>`:"";
  const agc=d.pack.map(a=>{const sel=TM.sel&&TM.sel.id===a.id?TM.sel.m:"";return`<div class="card ${c.agents.includes(a.id)?"c1":"c3"}" style="margin:10px 0"><b>${esc(a.name)}</b> <span class="mu">· ${esc(a.mod)}${a.need?" · needs "+TMK[a.need].toLowerCase():""}${a.src==="pack"?" · from a pack, not reviewed yet":a.custom?" · edited prompt":""}</span><div class="r"><button class="btn" data-a="tmsel" data-m="test" data-id="${a.id}">Test</button><button class="btn" data-a="tmsel" data-m="edit" data-id="${a.id}">Edit prompt</button><button class="btn" data-a="tmcp" data-id="${a.id}">Copy to my Agents</button>${a.src==="pack"?`<button class="btn" data-a="tmrev" data-id="${a.id}">I read it: mark as reviewed</button>`:""}</div>${sel==="test"?`<p class="mu" style="margin:8px 0 4px">Sample input: change it to your own. It uses 1 run and includes your knowledge files. Nothing is sent anywhere.</p><textarea id="tti" rows="6" style="width:100%">${esc(TMS[a.id]||"")}</textarea><div class="r"><button class="btn pri" data-a="tmtest" data-id="${a.id}">Run test</button></div><div class="o" id="tmto" style="white-space:pre-wrap;margin-top:8px;display:none"></div>`:""}${sel==="edit"?`${a.id==="support-replier"?`<p class="mu" style="margin:8px 0 0">Keep the [C1] tag format in this prompt, otherwise the replies cannot be matched to the comments and cannot be posted.</p>`:""}<textarea id="tpe" rows="8" maxlength="1200" style="width:100%;margin-top:8px">${esc(a.prompt)}</textarea><div class="r"><button class="btn pri" data-a="tmpsave" data-id="${a.id}">Save prompt</button>${a.custom?`<button class="btn" data-a="tmpreset" data-id="${a.id}">Reset to default</button>`:""}</div>`:""}</div>`}).join("");
@@ -1784,11 +1791,11 @@ Object.assign(A,{
   if(row&&row.replies&&row.replies.length)body.replies=row.replies.filter(r=>r.state!=="posted").map(r=>{const t=$("#rp-"+id+"-"+r.k),c=$$(".tmrp").find(e=>e.dataset.row===id&&e.dataset.k===r.k);return{k:r.k,text:t?t.value:r.text,post:c?c.checked:false}});
   else{const ta=$("#tb-"+id);if(ta)body.text=ta.value}
   const r=await WS.req("/api/morning/inbox/"+id+"/approve",{m:"POST",b:body});await tmLoad();
-  if(r.failed)toast("Posted "+r.posted+", "+r.failed+" failed. "+(r.firstError||""));else if(r.posted)toast("Posted "+r.posted+" repl"+(r.posted>1?"ies":"y")+" to Facebook");else toast(r.sent?"Approved and sent":"Approved. Connect Telegram or a webhook to send it out.")},
+  if(r.failed)toast("Posted "+r.posted+", "+r.failed+" failed. "+(r.firstError||""));else if(r.posted)toast("Posted "+r.posted+" repl"+(r.posted>1?"ies":"y"));else toast(r.sent?"Approved and sent":"Approved. Connect Telegram or a webhook to send it out.")},
  async tmin(b){if(b.dataset.x==="rotate"&&!confirm("Old links stop working at once. You must paste the new links into Shopify and Facebook. Continue?"))return;await WS.req("/api/morning/inbound",{m:"POST",b:{action:b.dataset.x}});await tmLoad();toast(b.dataset.x==="rotate"?"New links created":"Links created")},
- async tmsec(){const a=$("#tsh").value.trim(),f=$("#tfs").value.trim(),t=$("#tpt").value.trim();if(!a&&!f&&!t)throw Error("Paste a secret or token first");await WS.req("/api/morning/inbound",{m:"POST",b:{action:"secrets",shopify_secret:a,fb_secret:f,fb_token:t}});await tmLoad();toast("Saved")},
- async tmfbchk(){const r=await WS.req("/api/morning/inbound",{m:"POST",b:{action:"fbcheck"}});toast("Token works. Page: "+r.name)},
- async tmfbclr(){if(!confirm("Remove the saved Page token? Approved replies will no longer be posted to Facebook."))return;await WS.req("/api/morning/inbound",{m:"POST",b:{action:"fbclear"}});await tmLoad();toast("Token removed")},
+ async tmsec(){const g=i=>($("#"+i)?$("#"+i).value.trim():""),b={action:"secrets",shopify_secret:g("tsh"),fb_secret:g("tfs"),fb_token:g("tpt"),ig_token:g("tit"),wa_token:g("twt"),wa_secret:g("tws"),wa_phone:g("twp")};if(!b.shopify_secret&&!b.fb_secret&&!b.fb_token&&!b.ig_token&&!b.wa_token&&!b.wa_secret&&!b.wa_phone)throw Error("Paste a secret or token first");await WS.req("/api/morning/inbound",{m:"POST",b});await tmLoad();toast("Saved")},
+ async tmchk(b){const r=await WS.req("/api/morning/inbound",{m:"POST",b:{action:"check",which:b.dataset.w}});toast("Works. "+TMC[b.dataset.w]+": "+r.name)},
+ async tmclr(b){if(!confirm("Remove the saved "+TMC[b.dataset.w]+" token? Approved replies will no longer be posted there."))return;await WS.req("/api/morning/inbound",{m:"POST",b:{action:"clear",which:b.dataset.w}});await tmLoad();toast("Token removed")},
  async tmcopy(b){try{await navigator.clipboard.writeText(b.dataset.v);toast("Copied")}catch{toast("Press and hold the text to copy")}},
  async tmsel(b){TM.sel={id:b.dataset.id,m:b.dataset.m};TM.skip=1;route()},
  async tmtest(b){const inp=$("#tti").value.trim();if(!inp)throw Error("Type or paste a sample input");const o=$("#tmto");b.disabled=true;o.style.display="block";o.textContent="Running...";try{const r=await WS.req("/api/morning/test",{m:"POST",b:{id:b.dataset.id,input:inp}});o.textContent=r.output||"(empty answer)"}catch(e){o.textContent="";throw e}finally{b.disabled=false}},
@@ -2534,6 +2541,147 @@ Object.assign(VIEW,{async live(q,f){out(liveSlot()+`<div></div>`);liveStart()},a
 FM.__qmr=qmMailReport;
 window.__qvLive={liveSlot,liveStart};
 FM.__x={liveSlot,liveStart};
+})();
+
+/* ===================== VIP PLANS (additive module) ===================== */
+(()=>{
+if(window.__qvVip)return;window.__qvVip=1;
+const css=`
+#fm-root .vp-k{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,150px),1fr));gap:10px;margin:14px 0}
+#fm-root .vp-kc{position:relative;overflow:hidden;border:1px solid var(--fbd,rgba(255,255,255,.12));border-radius:16px;padding:14px 14px 12px;background:linear-gradient(160deg,rgba(255,255,255,.05),rgba(255,255,255,.015))}
+#fm-root .vp-kc::after{content:"";position:absolute;inset:auto -30px -40px auto;width:110px;height:110px;border-radius:50%;background:radial-gradient(circle,var(--c,#F59E0B) 0%,transparent 70%);opacity:.22}
+#fm-root .vp-kc small{display:block;color:var(--fmu,#9aa4b8);font-size:.74rem;letter-spacing:.04em;text-transform:uppercase}
+#fm-root .vp-kc b{display:block;font-size:1.9rem;line-height:1.15;margin-top:4px}
+#fm-root .vp-card{border:1px solid var(--fbd,rgba(255,255,255,.12));border-radius:20px;padding:16px;margin:14px 0;background:linear-gradient(160deg,rgba(245,158,11,.07),rgba(255,255,255,.02))}
+#fm-root .vp-card h3{margin:0 0 4px;font-size:1.05rem;display:flex;align-items:center;gap:8px}
+#fm-root .vp-card h3 svg{width:20px;height:20px;color:#F59E0B}
+#fm-root .vp-sub{color:var(--fmu,#9aa4b8);font-size:.85rem;margin:0 0 12px}
+#fm-root .vp-step{display:flex;align-items:center;gap:8px;margin:16px 0 8px;font-weight:700;font-size:.9rem}
+#fm-root .vp-step i{display:inline-grid;place-items:center;width:22px;height:22px;border-radius:50%;background:#F59E0B;color:#1a1204;font-style:normal;font-size:.75rem;font-weight:800}
+#fm-root .vp-find{position:relative}
+#fm-root .vp-res{margin-top:6px;border:1px solid var(--fbd,rgba(255,255,255,.12));border-radius:14px;overflow:hidden}
+#fm-root .vp-res:empty{display:none}
+#fm-root .vp-ru{display:flex;align-items:center;gap:10px;width:100%;text-align:left;padding:10px 12px;background:transparent;border:0;border-bottom:1px solid var(--fbd,rgba(255,255,255,.08));color:inherit;cursor:pointer;font:inherit}
+#fm-root .vp-ru:last-child{border-bottom:0}
+#fm-root .vp-ru:hover,#fm-root .vp-ru:focus-visible{background:rgba(245,158,11,.1)}
+#fm-root .vp-av{flex:none;display:grid;place-items:center;width:38px;height:38px;border-radius:50%;font-weight:800;color:#1a1204;background:linear-gradient(135deg,#FBBF24,#F59E0B)}
+#fm-root .vp-who{min-width:0;flex:1}
+#fm-root .vp-who b{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#fm-root .vp-who span{display:block;color:var(--fmu,#9aa4b8);font-size:.78rem;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#fm-root .vp-sel{margin-top:10px;border:1px dashed rgba(245,158,11,.5);border-radius:14px;padding:10px 12px;background:rgba(245,158,11,.06);font-size:.88rem}
+#fm-root .vp-sel:empty{display:none}
+#fm-root .vp-plans{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,190px),1fr));gap:10px}
+#fm-root .vp-plan{position:relative;text-align:left;color:inherit;font:inherit;cursor:pointer;border:1.5px solid var(--fbd,rgba(255,255,255,.14));border-radius:18px;padding:14px;background:rgba(255,255,255,.03);transition:transform .15s,border-color .15s,box-shadow .15s}
+#fm-root .vp-plan:hover{transform:translateY(-2px)}
+#fm-root .vp-plan.on{border-color:var(--c);box-shadow:0 0 0 3px color-mix(in srgb,var(--c) 28%,transparent);background:linear-gradient(160deg,color-mix(in srgb,var(--c) 16%,transparent),rgba(255,255,255,.02))}
+#fm-root .vp-pn{display:inline-block;font-size:.72rem;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--c)}
+#fm-root .vp-plan b{display:block;font-size:1.5rem;margin:4px 0 6px}
+#fm-root .vp-plan b small{font-size:.72rem;font-weight:500;color:var(--fmu,#9aa4b8);margin-left:4px}
+#fm-root .vp-plan ul{list-style:none;margin:0;padding:0;font-size:.82rem;color:var(--fmu,#9aa4b8);display:grid;gap:3px}
+#fm-root .vp-plan i{position:absolute;top:10px;right:10px;width:22px;height:22px;display:grid;place-items:center;border-radius:50%;background:var(--c);color:#06121a}
+#fm-root .vp-plan i svg{width:14px;height:14px}
+#fm-root .vp-chips{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+#fm-root .vp-chip{cursor:pointer;font:inherit;color:inherit;border:1.5px solid var(--fbd,rgba(255,255,255,.14));border-radius:999px;padding:7px 14px;background:rgba(255,255,255,.03)}
+#fm-root .vp-chip.on{border-color:#F59E0B;background:rgba(245,158,11,.18);font-weight:700}
+#fm-root .vp-days{width:110px}
+#fm-root .vp-sw{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:.88rem}
+#fm-root .vp-go{margin-top:16px;display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+#fm-root .vp-sum{flex:1;min-width:200px;color:var(--fmu,#9aa4b8);font-size:.85rem}
+#fm-root .vp-list{display:grid;gap:10px}
+#fm-root .vp-m{border:1px solid var(--fbd,rgba(255,255,255,.12));border-radius:18px;padding:12px;background:rgba(255,255,255,.025)}
+#fm-root .vp-mt{display:flex;align-items:center;gap:10px}
+#fm-root .vp-mp{display:flex;flex-wrap:wrap;gap:6px;margin:10px 0 2px}
+#fm-root .vp-mn{margin:8px 0 0;font-size:.82rem;color:var(--fmu,#9aa4b8)}
+#fm-root .vp-mb{display:flex;flex-wrap:wrap;gap:8px;margin-top:10px}
+#fm-root .vp-empty{text-align:center;padding:26px 12px;border:1px dashed var(--fbd,rgba(255,255,255,.18));border-radius:18px;color:var(--fmu,#9aa4b8)}
+#fm-root .vp-empty svg{width:34px;height:34px;color:#F59E0B;margin-bottom:6px}
+#fm-root .vp-lg{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;padding:9px 0;border-bottom:1px solid var(--fbd,rgba(255,255,255,.08));font-size:.84rem}
+#fm-root .vp-lg:last-child{border-bottom:0}
+#fm-root .vp-lg time{color:var(--fmu,#9aa4b8);font-size:.76rem;grid-column:1/-1}
+#fm-root .vp-how{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,210px),1fr));gap:10px;margin-top:6px}
+#fm-root .vp-how div{font-size:.84rem;color:var(--fmu,#9aa4b8);border-left:3px solid #F59E0B;padding:2px 0 2px 10px}
+#fm-root .vp-how b{display:block;color:inherit;margin-bottom:2px}
+`;
+const st=document.createElement("style");st.textContent=css;document.head.appendChild(st);
+VIEWS.splice(2,0,["vip","crown","VIP Plans","ভিআইপি প্ল্যান ও ফ্রি অ্যাক্সেস"]);
+const TONE={starter:"#38BDF8",growth:"#34D399",enterprise:"#F59E0B"},RANK={free:0,starter:1,growth:2,enterprise:3};
+const VP={sel:null,plan:"growth",days:30,life:false,res:[],tm:0};
+const D=()=>(FM.data.vip&&FM.data.vip.v)||{summary:{},items:[],log:[],plans:[],owner:""};
+const lim=v=>v>=9999?"Unlimited":num(v);
+const cap=s=>s?s[0].toUpperCase()+s.slice(1):"";
+const left=t=>Math.ceil((t-Date.now())/864e5);
+const status=x=>x.state==="pending"?pill("warn","Waits for sign-up"):x.lifetime?pill("ok","Lifetime"):x.until<Date.now()?pill("bad","Ended"):left(x.until)<=7?pill("warn",left(x.until)+" day"+(left(x.until)===1?"":"s")+" left"):pill("ok","Until "+dt(x.until));
+const ini=s=>E(((s||"?").trim()[0]||"?").toUpperCase());
+const userRow=(u,act)=>`<${act?'button type="button" data-fm="vp_pick" data-e="'+E(u.email)+'"':"div"} class="vp-ru"><span class="vp-av">${ini(u.name||u.email)}</span><span class="vp-who"><b>${E(u.name||u.email.split("@")[0])}</b><span>${E(u.email)}</span></span>${pill(u.plan==="free"?"":"em",cap(u.plan))}${u.vip?pill("gold","VIP"):""}</${act?"button":"div"}>`;
+function selHTML(){
+  const email=(($("#fm-vq")||{}).value||"").trim().toLowerCase();
+  if(VP.sel)return`<div class="vp-mt"><span class="vp-av">${ini(VP.sel.name||VP.sel.email)}</span><div class="vp-who"><b>${E(VP.sel.name||VP.sel.email)}</b><span>${E(VP.sel.email)} · joined ${dt(VP.sel.created)}${VP.sel.verified?"":" · email not verified"}</span></div></div><div class="vp-mp">${pill(VP.sel.plan==="free"?"":"em","Now: "+cap(VP.sel.plan)+(VP.sel.planUntil?" until "+dt(VP.sel.planUntil):""))}${VP.sel.vip?pill("gold","Has VIP ("+VP.sel.vip+")"):""}</div>${meter(VP.sel.used,VP.sel.limit)}`;
+  if(/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))return`${ic("clock")} No account with <b>${E(email)}</b> yet. The VIP is saved and starts automatically when this email signs up.`;
+  return"";
+}
+const resPaint=()=>{const e=$("#vp-res");if(e)e.innerHTML=VP.res.map(u=>userRow(u,true)).join("")};
+const selPaint=()=>{const e=$("#vp-sel");if(e)e.innerHTML=selHTML();sumPaint()};
+function sumPaint(){
+  const e=$("#vp-sum");if(!e)return;const p=D().plans.find(x=>x.key===VP.plan),email=(($("#fm-vq")||{}).value||"").trim();
+  const d=VP.life?"for life":"for "+(Math.round(n(($("#fm-vdays")||{}).value)||VP.days))+" days";
+  e.innerHTML=p&&email?`Give <b>${E(email)}</b> the <b>${E(p.label)}</b> plan <b>${d}</b>. No payment needed.`:"Choose the person, the plan and how long. It takes one tap.";
+}
+function plansHTML(d){return d.plans.map(p=>{const c=TONE[p.key]||"#818CF8",on=VP.plan===p.key;return`<button type="button" class="vp-plan${on?" on":""}" style="--c:${c}" data-fm="vp_plan" data-p="${p.key}" aria-pressed="${on}"><span class="vp-pn">${E(p.label)}</span><b>$${num(p.price)}<small>/ month value</small></b><ul><li>${lim(p.runs)} AI runs every month</li><li>${lim(p.keys)} API keys</li><li>${lim(p.seats)} team seats</li></ul>${on?`<i>${ic("check")}</i>`:""}</button>`}).join("")}
+const DUR=[[7,"7 days"],[30,"30 days"],[90,"3 months"],[365,"1 year"],[0,"Lifetime"]];
+function chipsHTML(){return DUR.map(([v,l])=>{const on=v===0?VP.life:(!VP.life&&VP.days===v);return`<button type="button" class="vp-chip${on?" on":""}" data-fm="vp_dur" data-d="${v}" aria-pressed="${on}">${l}</button>`}).join("")}
+function memberHTML(x){
+  const u=x.user,p=D().plans.find(q=>q.key===x.plan);
+  return`<div class="vp-m"><div class="vp-mt"><span class="vp-av">${ini((u&&u.name)||x.email)}</span><div class="vp-who"><b>${E((u&&u.name)||x.email.split("@")[0])}</b><span>${E(x.email)}</span></div>${status(x)}</div>
+<div class="vp-mp">${pill("gold",(p?p.label:cap(x.plan))+" VIP")}${x.state==="active"&&x.prevPlan&&x.prevPlan!=="free"?pill("","Before VIP: "+cap(x.prevPlan)):""}${x.state==="pending"?pill("",x.lifetime?"Lifetime":x.days+" days from sign-up"):pill("","Given "+dt(x.at))}</div>
+${u?meter(u.used,u.limit):""}${x.note?`<p class="vp-mn">“${E(x.note)}”</p>`:""}
+<div class="vp-mb"><button type="button" class="fm-btn" data-fm="vp_edit" data-e="${E(x.email)}">${ic("clock")}Change or extend</button><button type="button" class="fm-btn danger" data-fm="vp_revoke" data-e="${E(x.email)}">${ic("trash")}Remove VIP</button></div></div>`}
+const ACTL={grant:"VIP given",extend:"VIP changed",grant_pending:"VIP saved for sign-up",applied:"VIP started at sign-up",revoke:"VIP removed",ended:"VIP ended"};
+function vipHTML(){
+  const d=D(),s=d.summary||{},k=(l,v,c)=>`<div class="vp-kc" style="--c:${c}"><small>${l}</small><b data-cu="${v||0}">${num(v||0)}</b></div>`;
+  return head("VIP Plans","ভিআইপি প্ল্যান","Give any QVMPXT account a paid plan for free: yourself, a friend, a client or a partner. Choose the plan and for how long.",`<button class="fm-btn" type="button" data-fm="vp_refresh">${ic("refresh")}Refresh</button>`)+
+`<div class="vp-k">${k("Active VIP",s.active,"#F59E0B")}${k("Lifetime",s.lifetime,"#A78BFA")}${k("Ending in 7 days",s.expiring7,"#F87171")}${k("Waiting for sign-up",s.pending,"#38BDF8")}</div>
+<form class="vp-card" data-fm-form="vp_grant" autocomplete="off" novalidate><h3>${ic("crown")}Give VIP access</h3><p class="vp-sub">The paid plan is switched on at once. When the VIP ends, the person's earlier plan comes back by itself.</p>
+<div class="vp-step"><i>1</i>Who gets it?</div>
+<div class="vp-find"><label class="fm-lb" for="fm-vq">Email or name</label><input class="fm-in" id="fm-vq" type="text" inputmode="email" autocomplete="off" placeholder="name@example.com" aria-label="Email or name"><div id="vp-res" class="vp-res" role="listbox"></div><div id="vp-sel" class="vp-sel" aria-live="polite"></div>${d.owner?`<div style="margin-top:8px"><button type="button" class="fm-btn" data-fm="vp_me">${ic("crown")}Give it to myself</button></div>`:""}</div>
+<div class="vp-step"><i>2</i>Which plan?</div><div class="vp-plans" id="vp-plans">${plansHTML(d)}</div>
+<div class="vp-step"><i>3</i>For how long?</div><div class="vp-chips"><span id="vp-chips" class="vp-chips">${chipsHTML()}</span><label class="vp-chips" style="gap:6px">or<input class="fm-in vp-days" id="fm-vdays" type="number" min="1" max="3650" value="${VP.days}" ${VP.life?"disabled":""} aria-label="Custom number of days"> days</label></div>
+<div class="vp-step"><i>4</i>Note and message</div><input class="fm-in" id="fm-vnote" type="text" maxlength="200" placeholder="Why? For example: partner, early supporter, gift (only you see this)">
+<label class="vp-sw"><input type="checkbox" id="fm-vmail" checked> Send them an email about it</label>
+<div class="vp-go"><div class="vp-sum" id="vp-sum" aria-live="polite"></div><button class="fm-btn gold" type="submit">${ic("crown")}Give VIP</button></div></form>
+${sec("users",`VIP members <span class="fm-bn">· ${num(d.items.length)}</span>`)}
+${d.items.length?`<div class="vp-list">${d.items.map(memberHTML).join("")}</div>`:`<div class="vp-empty">${ic("crown")}<div><b>No VIP members yet</b></div><div>Use the form above. Start with yourself to try the paid features.</div></div>`}
+${sec("clock","Recent activity")}
+<div class="vp-card" style="margin-top:8px">${d.log.length?d.log.map(l=>`<div class="vp-lg"><b>${E(ACTL[l.action]||l.action)} · ${E(l.email)}</b><span>${l.plan?pill("",cap(l.plan)):""}</span><span style="grid-column:1/-1;color:var(--fmu,#9aa4b8)">${E(l.detail||"")}</span><time>${dtm(l.at)}</time></div>`).join(""):`<p class="vp-sub" style="margin:0">Nothing yet.</p>`}</div>
+${sec("shield","How it works")}
+<div class="vp-how"><div><b>Instant</b>The plan is active the moment you press the button.</div><div><b>Safe to undo</b>Remove it any time. The person goes back to the plan they had before.</div><div><b>Payments win</b>If they buy a plan while on VIP, their real plan is never overwritten.</div><div><b>New people too</b>Use an email that has not signed up yet. The VIP starts when they register.</div></div>`;
+}
+async function reload(){await pull("vip","/vip",true);if(FM.view==="vip"){out(vipHTML());sumPaint()}}
+async function findNow(email){
+  const r=await api("/vip/find?q="+encodeURIComponent(email));const u=(r.users||[]).find(x=>x.email===email.toLowerCase());
+  VP.sel=u?{...u}:null;if(u&&u.vip){const m=D().items.find(i=>i.email===u.email);if(m){VP.plan=m.plan}}VP.res=[];resPaint();selPaint();paintOpts();
+}
+function paintOpts(){const a=$("#vp-plans"),b=$("#vp-chips"),c=$("#fm-vdays");if(a)a.innerHTML=plansHTML(D());if(b)b.innerHTML=chipsHTML();if(c){c.disabled=VP.life;c.value=VP.days}sumPaint()}
+Object.assign(VIEW,{async vip(q,f){await pull("vip","/vip",f);if(q!==FM.seq)return;out(vipHTML());sumPaint()}});
+Object.assign(ACT,{
+  vp_refresh:()=>setView("vip",true),
+  vp_plan(b){VP.plan=b.dataset.p;paintOpts()},
+  vp_dur(b){const v=n(b.dataset.d);if(v===0)VP.life=true;else{VP.life=false;VP.days=v}paintOpts()},
+  vp_pick(b){const e=b.dataset.e;$("#fm-vq").value=e;findNow(e).catch(er=>note(er.message))},
+  vp_me(){const e=D().owner;if(!e)return;$("#fm-vq").value=e;findNow(e).catch(er=>note(er.message))},
+  vp_edit(b){const m=D().items.find(i=>i.email===b.dataset.e);if(!m)return;$("#fm-vq").value=m.email;VP.plan=m.plan;VP.life=m.lifetime;if(!m.lifetime)VP.days=m.state==="pending"?m.days:Math.max(1,left(m.until));$("#fm-vnote").value=m.note||"";findNow(m.email).catch(er=>note(er.message));const t=$("#fm-vq");if(t)t.scrollIntoView({behavior:"smooth",block:"center"})},
+  vp_revoke(b){const e=b.dataset.e;confirmBox({title:"Remove this VIP?",text:`${e} goes back to the plan they had before the VIP. This takes effect at once.`,ok:"Yes, remove VIP",danger:true,run:async()=>{await api("/vip/revoke",{m:"POST",b:{email:e}});await reload();note("VIP removed from "+e)}})}
+});
+Object.assign(FORMS,{vp_grant:f=>busy($("button[type=submit]",f),async()=>{
+  const email=$("#fm-vq").value.trim().toLowerCase();if(!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email))throw Error("Enter the person's email address, or pick someone from the list");
+  const life=VP.life,days=life?0:Math.round(n($("#fm-vdays").value)||VP.days);if(!life&&(days<1||days>3650))throw Error("Days must be between 1 and 3650");
+  const go=async()=>{const r=await api("/vip/grant",{m:"POST",b:{email,plan:VP.plan,days,lifetime:life,note:$("#fm-vnote").value.trim(),notify:$("#fm-vmail").checked}});VP.sel=null;VP.res=[];await reload();note(r.state==="pending"?"Saved. It starts when "+email+" signs up":"VIP given to "+email)};
+  const cur=VP.sel&&!VP.sel.vip&&VP.sel.email===email?VP.sel:null;
+  if(cur&&(RANK[cur.plan]||0)>(RANK[VP.plan]||0)){confirmBox({title:"They already have a higher plan",text:`${email} has the ${cap(cur.plan)} plan now. VIP ${cap(VP.plan)} would replace it until the VIP ends. Continue?`,ok:"Yes, continue",run:go});return}
+  await go()})});
+document.addEventListener("input",e=>{const t=e.target;if(!t)return;
+  if(t.id==="fm-vdays"){touch();VP.days=Math.max(1,Math.round(n(t.value))||VP.days);sumPaint();return}
+  if(t.id!=="fm-vq")return;touch();VP.sel=null;selPaint();clearTimeout(VP.tm);const v=t.value.trim();if(v.length<2){VP.res=[];resPaint();return}
+  VP.tm=setTimeout(async()=>{try{const r=await api("/vip/find?q="+encodeURIComponent(v));if($("#fm-vq")&&$("#fm-vq").value.trim()===v){VP.res=r.users||[];resPaint();const x=VP.res.find(u=>u.email===v.toLowerCase());if(x){VP.sel={...x};selPaint()}}}catch(er){if(er&&er.status===401)return}},280)});
 })();
 
 /* ===================== COMMAND PALETTE (additive module) ===================== */
