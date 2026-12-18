@@ -2661,6 +2661,16 @@ function fdInit(env) {
     await db.batch(FD_SCHEMA.map((s) => db.prepare(s)));
     await db.batch(FD_SCHEMA2.map((s) => db.prepare(s)));
     for (const [t, c, d] of FD_ALTERS2) { const cols = ((await db.prepare(`SELECT name FROM pragma_table_info('${t}')`).all()).results || []).map((r) => r.name); if (!cols.includes(c)) await db.prepare(`ALTER TABLE ${t} ADD COLUMN ${c} ${d}`).run(); }
+    await db.batch([
+      'CREATE TABLE IF NOT EXISTS founder_threads(project TEXT,target TEXT,n INTEGER,last_at INTEGER,PRIMARY KEY(project,target))',
+      'CREATE INDEX IF NOT EXISTS ix_fd_thr ON founder_threads(last_at)',
+      'CREATE INDEX IF NOT EXISTS ix_fd_msg_t ON founder_msgs(project,target,at)',
+      'CREATE INDEX IF NOT EXISTS ix_fd_msg_at ON founder_msgs(at)',
+      'CREATE INDEX IF NOT EXISTS ix_fd_org_ext ON founder_orgs(project,external_id)',
+      'CREATE TRIGGER IF NOT EXISTS tr_fd_thr_add AFTER INSERT ON founder_msgs BEGIN INSERT INTO founder_threads VALUES(NEW.project,NEW.target,1,NEW.at) ON CONFLICT(project,target) DO UPDATE SET n=n+1,last_at=MAX(last_at,excluded.last_at); END',
+      'CREATE TRIGGER IF NOT EXISTS tr_fd_thr_del AFTER DELETE ON founder_msgs BEGIN UPDATE founder_threads SET n=n-1,last_at=COALESCE((SELECT MAX(at) FROM founder_msgs WHERE project=OLD.project AND target=OLD.target),0) WHERE project=OLD.project AND target=OLD.target; DELETE FROM founder_threads WHERE project=OLD.project AND target=OLD.target AND n<=0; END',
+      'INSERT OR IGNORE INTO founder_threads SELECT project,target,COUNT(*),MAX(at) FROM founder_msgs WHERE NOT EXISTS(SELECT 1 FROM founder_threads) GROUP BY project,target',
+    ].map((s) => db.prepare(s)));
     await db.batch([['classphera', 'ClasSphera', ''], ['taskifyra', 'Taskifyra', '']]
       .map(([id, name, cat]) => db.prepare('INSERT OR IGNORE INTO founder_projects(id,name,category,builtin,created) VALUES(?,?,?,1,?)').bind(id, name, cat, Date.now())));
     // the front end supplies the built-in descriptions
@@ -3417,6 +3427,26 @@ async function fdCommand(env, req, ctx, url, key, m, path, b) {
     await fdRun(env, "DELETE FROM founder_push WHERE org=? AND source='inbox'", o.id);
     await fdAudit(env, req, 'inbox.relink', o.name, 'old inbox link and its devices removed', o.project);
     return json({ ok: true, link: `${baseOf(env, url)}/inbox#t=${await fdInboxToken(env, o.id)}` });
+  }
+  if (key === 'GET /hcin' || key === 'GET /hcin/thread') {
+    const thread = path === '/hcin/thread', size = 30, sp = url.searchParams;
+    const [bt, br] = String(sp.get('before') || '').split('_').map(Number), at = bt || 9e15, row = br || 9e15;
+    let items;
+    if (thread) {
+      items = await fdAll(env, 'SELECT rowid rid,* FROM founder_msgs WHERE project=?1 AND target=?2 AND at<=?3 AND (at<?3 OR rowid<?4) ORDER BY at DESC,rowid DESC LIMIT 31', fdStr(sp.get('project'), 60), fdStr(sp.get('target'), 200), at, row);
+    } else {
+      const q = fdStr(sp.get('q'), 60).replace(/[\\%_]/g, '\\$&');
+      items = await fdAll(env, "SELECT t.rowid rid,t.project,t.target,t.n,t.last_at,(SELECT name FROM founder_orgs o WHERE o.project=t.project AND (o.external_id=t.target OR o.id=t.target) LIMIT 1) name,(SELECT title FROM founder_msgs m WHERE m.project=t.project AND m.target=t.target ORDER BY at DESC LIMIT 1) title FROM founder_threads t WHERE t.last_at<=?1 AND (t.last_at<?1 OR t.rowid<?2) AND (?3='' OR t.target LIKE '%'||?3||'%' ESCAPE '\\' OR EXISTS(SELECT 1 FROM founder_orgs o WHERE o.project=t.project AND (o.external_id=t.target OR o.id=t.target) AND o.name LIKE '%'||?3||'%' ESCAPE '\\')) ORDER BY t.last_at DESC,t.rowid DESC LIMIT 31", at, row, q);
+    }
+    const more = items.length > size; items = items.slice(0, size);
+    const last = items[items.length - 1], next = more ? `${thread ? last.at : last.last_at}_${last.rid}` : '';
+    if (thread && items.length) {
+      const ids = items.map((x) => x.id), marks = ids.map(() => '?').join(',');
+      const stats = new Map((await fdAll(env, `SELECT msg,COUNT(*) devices,SUM(status='sent' OR ack_at>0) sent,SUM(ack_at>0) delivered,SUM(status='queued') queued,SUM(status IN ('failed','gone')) failed FROM founder_dlv WHERE msg IN (${marks}) GROUP BY msg`, ...ids)).map((x) => [x.msg, x]));
+      const reads = new Map((await fdAll(env, `SELECT msg,COUNT(*) n FROM founder_reads WHERE msg IN (${marks}) GROUP BY msg`, ...ids)).map((x) => [x.msg, x.n]));
+      items = items.map((x) => ({ ...x, report: parse(x.report, null), push: stats.get(x.id) || { devices: 0, sent: 0, delivered: 0, queued: 0, failed: 0 }, reads: reads.get(x.id) || 0 }));
+    }
+    return json({ items, next });
   }
   if (key === 'POST /messages/delete') {
     const id = fdStr(b.id, 40), msg = await fdOne(env, 'SELECT id,project,target,kind,title FROM founder_msgs WHERE id=?', id) || await fdOne(env, "SELECT id,project,'' target,'' kind,'' title FROM founder_msg_gone WHERE id=?", id);
